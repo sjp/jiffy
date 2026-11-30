@@ -189,6 +189,50 @@ await assert.rejects(
   "a WEBP with no frames is rejected",
 );
 
+// ---- truncated and malformed files keep the frames they have --------------
+// Browsers play whatever frames a cut-off or slightly broken WebP still holds,
+// so the decoder has to as well, rather than throwing over the damaged tail or
+// handing on a frame sliced short.
+{
+  // RIFF header 12 bytes, VP8X chunk 18, ANIM chunk 14, then two 36-byte ANMFs.
+  const FRAME_0_END = 12 + 18 + 14 + 36;
+  const FRAME_1_END = FRAME_0_END + 36;
+  assert.equal(file.length, FRAME_1_END, "fixture: frames end where expected");
+
+  for (let cut = 0; cut < file.length; cut++) {
+    const bytes = file.subarray(0, cut);
+    const wanted = cut >= FRAME_1_END ? 2 : cut >= FRAME_0_END ? 1 : 0;
+    if (wanted === 0) {
+      // Nothing playable is left, so it fails, but with the decoder's own
+      // message rather than a RangeError from reading past the end.
+      await assert.rejects(
+        () => decodeWebP(ab(bytes)),
+        /^Error: decodeWebP: /,
+        `cut at ${cut} bytes fails with a decoder error`,
+      );
+      continue;
+    }
+    const cutDecode = await decodeWebP(ab(bytes));
+    assert.equal(cutDecode.frames.length, wanted, `cut at ${cut} bytes keeps ${wanted} frame(s)`);
+    cutDecode.source.close();
+  }
+
+  // An ANMF too short to hold a frame is skipped; the frames around it stay.
+  const hollow = buildWebP([
+    chunk("VP8X", vp8x(4, 4, true)),
+    chunk("ANIM", anim()),
+    chunk("ANMF", anmf(10)),
+    chunk(
+      "ANMF",
+      Array.from({ length: 16 }, () => 0),
+    ),
+    chunk("ANMF", anmf(100)),
+  ]);
+  const skipped = await decodeWebP(ab(hollow));
+  assert.equal(skipped.frames.length, 2, "an ANMF with no frame data adds no frame");
+  skipped.source.close();
+}
+
 // ---- a pre-aborted signal cancels the decode -----------------------------
 const abortedWebP = new AbortController();
 abortedWebP.abort();

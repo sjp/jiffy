@@ -90,16 +90,24 @@ function parseAnimatedWebP(buf: ArrayBuffer): {
     const cc = readCC(buf, offset);
     const chunkSize = readU32LE(buf, offset + 4);
     const data = offset + 8;
+    // A chunk whose payload runs past the end means the file was cut short.
+    // Browsers play the frames before the cut, so stop here and keep them; a
+    // frame sliced short would only be a corrupt image.
+    if (data + chunkSize > buf.byteLength) break;
 
     if (cc === "VP8X") {
       // Canvas dimensions are uint24 LE at offsets +4 and +7 within the payload.
-      canvasWidth = readU24LE(buf, data + 4) + 1;
-      canvasHeight = readU24LE(buf, data + 7) + 1;
+      if (chunkSize >= 10) {
+        canvasWidth = readU24LE(buf, data + 4) + 1;
+        canvasHeight = readU24LE(buf, data + 7) + 1;
+      }
     } else if (cc === "ANIM") {
       // Payload is a BGRA background colour we ignore (see the note above),
       // then the loop count as a u16 LE.
-      loopCount = readU16LE(buf, data + 4);
-    } else if (cc === "ANMF") {
+      if (chunkSize >= 6) loopCount = readU16LE(buf, data + 4);
+    } else if (cc === "ANMF" && chunkSize >= 16 + 8) {
+      // Anything shorter can't hold the 16-byte frame header and at least one
+      // sub-chunk header, so there is no frame in it to show.
       const flags = new Uint8Array(buf, data + 15, 1)[0]!;
       frames.push({
         x: readU24LE(buf, data) * 2,
