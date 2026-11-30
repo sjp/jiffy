@@ -7,9 +7,7 @@
 // has to release — so a fix to caching or ordering lands in one place.
 
 import type { FrameSource } from "./frameSource";
-
-/** Frames kept resident by default. */
-const DEFAULT_CACHE_SIZE = 8;
+import { CACHE_SIZE } from "./types";
 
 export interface CachedSourceOptions {
   width: number;
@@ -46,7 +44,7 @@ export interface CachedSourceOptions {
  */
 export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   const { width, height, frameCount, canvas, produce, resident, onClose } = opts;
-  const cacheSize = opts.cacheSize ?? DEFAULT_CACHE_SIZE;
+  const cacheSize = opts.cacheSize ?? CACHE_SIZE;
   const closedMessage = opts.closedMessage ?? "source closed";
 
   const cache = new Map<number, ImageBitmap>(); // insertion-ordered → LRU

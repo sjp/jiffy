@@ -140,10 +140,31 @@ export class UnsupportedFormatError extends Error {
 export const bitmapBytes = (width: number, height: number): number => width * height * 4;
 
 /**
+ * Frames a source keeps resident once produced (see ./cachedSource). Small
+ * enough that memory stays bounded on a long animation, big enough that
+ * stepping back and forth over a few frames — the common scrubbing gesture —
+ * doesn't produce them again.
+ */
+export const CACHE_SIZE = 8;
+
+/**
+ * Bytes a player holds for a `width`×`height` animation whatever its frames
+ * are: the playback cache's CACHE_SIZE bitmaps, plus three full-size canvases —
+ * the work canvas frames are produced on, the staging canvas a patch is
+ * expanded through (as large as the canvas for a full-frame patch) and the
+ * overlay canvas the player draws to. For a large canvas with few frames this
+ * outweighs everything the frames themselves retain, so every format counts it.
+ */
+export const playbackOverheadBytes = (width: number, height: number): number =>
+  bitmapBytes(width, height) * (CACHE_SIZE + 3);
+
+/**
  * Reject a decode that would retain more than the budget allows, before any
- * compositing work happens. `bytes` is what the finished `FrameSource` will
- * hold: keyframe bitmaps plus retained patches. `limit` exists so tests can
- * pin behaviour without depending on the host machine's RAM.
+ * compositing work happens. `bytes` is what the player will hold for the
+ * animation: what the finished `FrameSource` keeps (keyframe bitmaps plus
+ * retained patches, or a decoder's frame cache) and `playbackOverheadBytes` on
+ * top. `limit` exists so tests can pin behaviour without depending on the host
+ * machine's RAM.
  */
 export function assertDecodeBudget(bytes: number, limit = MAX_DECODE_BYTES): void {
   if (bytes > limit) {

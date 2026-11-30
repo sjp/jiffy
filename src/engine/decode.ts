@@ -28,6 +28,7 @@ import {
   assertDecodeBudget,
   bitmapBytes,
   normalizeDelay,
+  playbackOverheadBytes,
   type DecodeResult,
   type Frame,
 } from "./types";
@@ -144,14 +145,18 @@ function toStep(bytes: Uint8Array, image: GifImage, palettes: Map<string, Uint32
  * Peak bytes decoding a `width`×`height` GIF whose frames patch `patchAreas`
  * pixels each. Each frame's LZW output is written straight into the
  * `Uint8Array` that is kept for it, so the peak is just what is retained — one
- * indexed byte per patch pixel plus a keyframe bitmap every KEYFRAME_INTERVAL —
- * and the largest transient, the decoder's fixed ~12 KB of code tables, is too
- * small to cost.
+ * indexed byte per patch pixel, a keyframe bitmap every KEYFRAME_INTERVAL, and
+ * the player's cache and canvases — and the largest transient, the decoder's
+ * fixed ~12 KB of code tables, is too small to cost.
  */
 export function gifPeakBytes(width: number, height: number, patchAreas: readonly number[]): number {
   let patchPixels = 0;
   for (const area of patchAreas) patchPixels += area;
-  return patchPixels + bitmapBytes(width, height) * keyframeCount(patchAreas.length);
+  return (
+    patchPixels +
+    bitmapBytes(width, height) * keyframeCount(patchAreas.length) +
+    playbackOverheadBytes(width, height)
+  );
 }
 
 /**

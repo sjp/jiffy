@@ -24,6 +24,7 @@ import {
   MIN_MAX_DECODE_BYTES,
   SHORT_DELAY_MS,
   normalizeDelay,
+  playbackOverheadBytes,
 } from "./types.ts";
 
 installFakeCanvas();
@@ -440,9 +441,24 @@ assert.equal(patched.frames.length, 200, "small patches on a large canvas are no
   const keyframes = Math.ceil(300 / 16);
   assert.equal(
     gifPeakBytes(1000, 1000, areas),
-    300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000,
-    "the peak is what is retained",
+    300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000 + playbackOverheadBytes(1000, 1000),
+    "the peak is what is retained, the player's cache and canvases included",
   );
 }
+
+// The player's frame cache and its canvases are full-size whatever the frames
+// are, so they are costed for every format: 8 cached frames plus the work,
+// staging and overlay canvases.
+assert.equal(playbackOverheadBytes(100, 50), 11 * 100 * 50 * 4, "cache plus three canvases");
+
+// A GIF with only a couple of frames on a huge canvas retains almost nothing of
+// its own, but the player still holds a full cache of frames that size. Leaving
+// that out let a 2-frame 8000×8000 GIF (~0.26 GB of frames, ~3.1 GB to play)
+// through a budget it is well over.
+await assert.rejects(
+  () => decode(gifOf(8000, 2, 2, 1)),
+  (err: unknown) => err instanceof DecodeBudgetError,
+  "a large canvas is refused for what playing it costs, not just its frames",
+);
 
 console.log("decode.test: OK — %d frames, duration %dms", frames.length, duration);

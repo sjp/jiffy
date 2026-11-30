@@ -33,6 +33,7 @@ import {
   assertDecodeBudget,
   bitmapBytes,
   normalizeDelay,
+  playbackOverheadBytes,
   type DecodeResult,
   type Frame,
 } from "./types";
@@ -202,8 +203,11 @@ export async function decodeWebP(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     frames.push({ time: elapsed, delay });
   }
 
-  // Retained cost: the keyframe bitmaps plus every frame's compressed envelope.
-  let retained = bitmapBytes(canvasWidth, canvasHeight) * keyframeCount(steps.length);
+  // Retained cost: the keyframe bitmaps, the player's cache and canvases, and
+  // every frame's compressed envelope.
+  let retained =
+    bitmapBytes(canvasWidth, canvasHeight) * keyframeCount(steps.length) +
+    playbackOverheadBytes(canvasWidth, canvasHeight);
   for (const step of steps) retained += patchBytes(step);
   assertDecodeBudget(retained);
 

@@ -30,20 +30,13 @@ import { createCachedSource } from "./cachedSource";
 import type { FrameSource } from "./frameSource";
 import {
   assertDecodeBudget,
-  bitmapBytes,
   normalizeDelay,
+  playbackOverheadBytes,
   throwIfAborted,
   UnsupportedFormatError,
   type DecodeResult,
   type Frame,
 } from "./types";
-
-/**
- * Decoded frames kept resident. Small enough that memory stays bounded on a
- * long animation, big enough that stepping back and forth over a few frames —
- * the common scrubbing gesture — doesn't re-decode.
- */
-const CACHE_SIZE = 8;
 
 /** The four-character box type at `offset`. Callers bounds-check first. */
 function readCC(v: DataView, offset: number): string {
@@ -245,7 +238,6 @@ function createDecoderSource(
     },
     onClose: () => decoder.close(),
     closedMessage: "decodeAvif: source closed",
-    cacheSize: CACHE_SIZE,
   });
 }
 
@@ -314,10 +306,10 @@ export async function decodeAvif(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     const firstDurationUs = image.duration;
     image.close();
 
-    // Retained memory is the LRU, not the frame count, so the budget scales with
-    // the canvas alone — and it is checked before the timeline, which is the
-    // part that can take a while.
-    assertDecodeBudget(bitmapBytes(width, height) * CACHE_SIZE);
+    // Retained memory is the LRU and the canvases, not the frame count, so the
+    // budget scales with the canvas alone — and it is checked before the
+    // timeline, which is the part that can take a while.
+    assertDecodeBudget(playbackOverheadBytes(width, height));
 
     const delays = await readDelays(decoder, bytes, frameCount, firstDurationUs, signal);
     const frames: Frame[] = [];
