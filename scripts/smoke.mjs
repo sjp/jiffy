@@ -126,6 +126,32 @@ function fixtureHtml(crossOriginSrc) {
 }
 
 /**
+ * The Content-Security-Policy the strict fixture page is served with. It leaves
+ * out `'unsafe-inline'` for styles, which is what a `<style>` element inserted
+ * into the page (the pick cursor, every shadow root's stylesheet) would need if
+ * the page's policy applied to it, and it leaves out `blob:` for workers, which
+ * is the one way Chrome lets the decode worker start.
+ */
+const STRICT_CSP = "default-src 'self'; style-src 'self'; worker-src 'self'";
+
+/** A page under STRICT_CSP: one image, and its styles from a file, as the policy requires. */
+const CSP_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jiffy strict-CSP fixture</title>
+<link rel="stylesheet" href="/csp.css">
+</head>
+<body>
+  <img id="csp" src="/cat.gif" alt="strict CSP">
+</body>
+</html>
+`;
+const CSP_CSS = `body { margin: 40px; background: #808080; }
+img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
+`;
+
+/**
  * Serve the fixture on 127.0.0.1 and the GIF on both loopback names. No CORS
  * header is sent, which is what makes the cross-origin image a real test of the
  * background fetch tier: the content script's own fetch is refused and the
@@ -137,6 +163,19 @@ async function startServer() {
     if (url.pathname === "/cat.gif") {
       res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
       res.end(Buffer.from(GIF));
+      return;
+    }
+    if (url.pathname === "/csp") {
+      res.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": STRICT_CSP,
+      });
+      res.end(CSP_HTML);
+      return;
+    }
+    if (url.pathname === "/csp.css") {
+      res.writeHead(200, { "content-type": "text/css" });
+      res.end(CSP_CSS);
       return;
     }
     if (url.pathname === "/") {
@@ -209,15 +248,18 @@ async function resolveChrome(manifest) {
  * only honest way to ask what is on screen is to look at the screen. The
  * screenshot goes back into the page as a data: URL (which taints nothing) and
  * is read with getImageData, so no PNG decoder is needed on this side.
+ *
+ * `decodeIn` is the page that reads the screenshot back, for a page whose own
+ * CSP refuses a data: image.
  */
-async function sampleImage(page, selector) {
+async function sampleImage(page, selector, decodeIn = page) {
   const rect = await page.evaluate((sel) => {
     const el = document.querySelector(sel);
     const r = el.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }, selector);
   const shot = await page.screenshot({ encoding: "base64", type: "png" });
-  return page.evaluate(
+  return decodeIn.evaluate(
     async (b64, box) => {
       const img = new Image();
       img.src = `data:image/png;base64,${b64}`;
@@ -310,6 +352,11 @@ async function armPick(worker, pageUrl) {
 /** Arm pick mode, then click `selector`. */
 async function pick(worker, page, pageUrl, selector) {
   await armPick(worker, pageUrl);
+  await pickArmed(page, selector);
+}
+
+/** Click `selector` in a page whose pick mode is already armed, and wait for the player. */
+async function pickArmed(page, selector) {
   await page.click(selector);
   // The overlay hides the <img> it takes over, with !important, and puts it back
   // on teardown — so this is both "a player is up" and a page-visible signal
@@ -319,6 +366,26 @@ async function pick(worker, page, pageUrl, selector) {
     { timeout: READY_MS },
     selector,
   );
+}
+
+/** Start collecting what `page` says about itself: errors, workers and Jiffy's console notes. */
+function watch(page) {
+  const seen = { pageErrors: [], mainThreadNotes: [], backgroundFetches: [], workerUrls: [] };
+  page.on("pageerror", (err) => seen.pageErrors.push(err.message));
+  page.on("workercreated", (w) => seen.workerUrls.push(w.url()));
+  page.on("console", (msg) => {
+    // decodeInWorker says this, once and loudly, when no way of spawning a
+    // worker worked and the decode ran on the page's main thread instead.
+    if (/decoding on the main thread|worker bundle could not be loaded/.test(msg.text())) {
+      seen.mainThreadNotes.push(msg.text());
+    }
+    // fetchGif says this when the page's own fetch was refused and the
+    // background's host access is being asked to do it instead.
+    if (/direct fetch failed, retrying via background/.test(msg.text())) {
+      seen.backgroundFetches.push(msg.text());
+    }
+  });
+  return seen;
 }
 
 // --------------------------------------------------------------------- driver
@@ -407,24 +474,7 @@ try {
 
   // ---- the page -----------------------------------------------------------
   const page = await browserInstance.newPage();
-  const pageErrors = [];
-  const mainThreadNotes = [];
-  const backgroundFetches = [];
-  const workerUrls = [];
-  page.on("pageerror", (err) => pageErrors.push(err.message));
-  page.on("workercreated", (w) => workerUrls.push(w.url()));
-  page.on("console", (msg) => {
-    // decodeInWorker says this, once and loudly, when no way of spawning a
-    // worker worked and the decode ran on the page's main thread instead.
-    if (/decoding on the main thread|worker bundle could not be loaded/.test(msg.text())) {
-      mainThreadNotes.push(msg.text());
-    }
-    // fetchGif says this when the page's own fetch was refused and the
-    // background's host access is being asked to do it instead.
-    if (/direct fetch failed, retrying via background/.test(msg.text())) {
-      backgroundFetches.push(msg.text());
-    }
-  });
+  const { pageErrors, mainThreadNotes, backgroundFetches, workerUrls } = watch(page);
 
   await page.goto(pageUrl, { waitUntil: "load" });
   await page.evaluate((y) => window.scrollTo(0, y), SCROLL_Y);
@@ -594,6 +644,64 @@ try {
   );
 
   check("the page logged no uncaught errors", () => assert.deepEqual(pageErrors, []));
+
+  // ---- a page with a strict Content-Security-Policy ------------------------
+  // Jiffy styles what it adds with `<style>` elements, and whether a page's CSP
+  // governs one a content script inserts has differed between engines and
+  // versions. The policy here also refuses the `blob:` worker, so the decode has
+  // to fall back to the page's main thread, which no other page here makes it do.
+  const cspUrl = `http://127.0.0.1:${port}/csp`;
+  const cspPage = await browserInstance.newPage();
+  const cspSeen = watch(cspPage);
+  await cspPage.goto(cspUrl, { waitUntil: "load" });
+
+  await armPick(worker, cspUrl);
+  const cursor = await cspPage.evaluate(
+    () => getComputedStyle(document.querySelector("#csp")).cursor,
+  );
+  check("the pick cursor shows under a strict CSP", () => assert.equal(cursor, "crosshair"));
+  await pickArmed(cspPage, "#csp");
+
+  // The policy refuses data: images too, so the screenshots are read in the first page.
+  const cspFrame0 = await sampleImage(cspPage, "#csp", page);
+  check("a strict-CSP page still gets a player", () =>
+    assertFrame(cspFrame0, 0, "after the strict-CSP pick"),
+  );
+  // The bar's stylesheet is a `<style>` in its shadow root. Unstyled, the bar
+  // is a plain block of default buttons rather than a flex row.
+  const barDisplay = await cspPage.evaluate(() => {
+    const host = [...document.documentElement.children].find((el) =>
+      el.shadowRoot?.querySelector('[aria-label="Jiffy playback controls"]'),
+    );
+    const bar = host?.shadowRoot.querySelector('[aria-label="Jiffy playback controls"]');
+    return bar ? getComputedStyle(bar).display : null;
+  });
+  check("the control bar is styled under a strict CSP", () =>
+    assert.equal(barDisplay, "inline-flex"),
+  );
+  check("a strict CSP keeps the decode out of a blob: worker", () =>
+    assert.deepEqual(
+      cspSeen.workerUrls.filter((url) => url.startsWith("blob:")),
+      [],
+    ),
+  );
+  check("the decode fell back to the main thread, and said so once", () =>
+    assert.equal(
+      cspSeen.mainThreadNotes.length,
+      1,
+      `saw ${JSON.stringify(cspSeen.mainThreadNotes)}`,
+    ),
+  );
+
+  const cspStepped = await pressControl(cspPage, "Next frame");
+  const cspFrame1 = await sampleImage(cspPage, "#csp", page);
+  check("the strict-CSP player steps forward", () => {
+    assert.equal(cspStepped, true, "no Next frame button");
+    assertFrame(cspFrame1, 1, "after Next frame under a strict CSP");
+  });
+  check("the strict-CSP page logged no uncaught errors", () =>
+    assert.deepEqual(cspSeen.pageErrors, []),
+  );
 } finally {
   await browserInstance?.close();
   server?.close();
