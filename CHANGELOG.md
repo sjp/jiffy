@@ -29,6 +29,10 @@ read on the release.
 - A frame that reverts to the one before it now keeps a copy of only the area
   it draws over, not of the whole image, so these animations take less memory
   and less work to play.
+- Long or large GIFs that used to be refused as too large to play now open, and
+  every GIF takes less memory while it loads. Each frame is now decoded on its
+  own, straight into the compact form the player keeps, instead of the whole
+  file first being expanded into a temporary copy several times bigger.
 
 ### Fixed
 
@@ -58,6 +62,8 @@ read on the release.
   it.
 - Letting go of the seek bar with the pointer off it resumes playback. Released
   away from the bar, playback could stay paused.
+- A GIF containing an extension block Jiffy doesn't recognise plays all its
+  frames. The frames after such a block used to be dropped.
 - Messages, the pick outline and **Save frame…** work on pages without a
   `<body>`, such as frameset pages. There, messages and the outline used to
   stay invisible, and on a page with no `<body>` at all they failed with an
