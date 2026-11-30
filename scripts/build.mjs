@@ -140,6 +140,34 @@ const patchPreactInnerHTML = {
   },
 };
 
+// A file the player loads that the manifest doesn't list as web-accessible
+// fails only in a browser, and only once the code path that imports it runs,
+// so the build checks for it instead. Every .js file the player pass writes has
+// to match a `web_accessible_resources` pattern, or the build fails.
+const warCoversOutputsPlugin = {
+  name: "war-covers-outputs",
+  setup(build) {
+    build.onEnd(async (result) => {
+      if (!result.metafile) return;
+      const manifest = JSON.parse(await readFile(manifestSrc, "utf8"));
+      const patterns = manifest.web_accessible_resources.flatMap((entry) => entry.resources);
+      // `*` is the only wildcard the manifests use; everything else is literal.
+      const globToRegExp = (glob) =>
+        new RegExp("^" + glob.split("*").map(RegExp.escape).join(".*") + "$");
+      const allowed = patterns.map(globToRegExp);
+      const missing = Object.keys(result.metafile.outputs)
+        .map((output) => path.relative(outdir, path.resolve(output)))
+        .filter((name) => name.endsWith(".js") && !allowed.some((re) => re.test(name)));
+      if (missing.length > 0) {
+        throw new Error(
+          `${missing.join(", ")} not covered by web_accessible_resources in ` +
+            path.basename(manifestSrc),
+        );
+      }
+    });
+  },
+};
+
 /** Settings shared by both passes. @type {import('esbuild').BuildOptions} */
 const common = {
   outdir,
@@ -194,6 +222,8 @@ const builds = [
     format: "esm",
     splitting: true,
     chunkNames: "chunk-[hash]",
+    metafile: true,
+    plugins: [...common.plugins, warCoversOutputsPlugin],
   },
 ];
 
