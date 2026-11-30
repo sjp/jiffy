@@ -186,4 +186,24 @@ fixed.remove();
 assert.equal(absolute.host.isConnected, false, "remove() takes the host out of the page");
 assert.equal(fixed.host.isConnected, false);
 
+// Not every document has a <body>. Without one (an SVG or XML document), a
+// fixed host goes on the root element rather than throwing.
+const body = document.body;
+body.remove();
+assert.equal(document.body, null);
+const bodiless = createHost({ position: "fixed", zIndex: "9", mode: "open" });
+assert.equal(bodiless.host.parentElement, document.documentElement, "no <body> → the root");
+bodiless.remove();
+
+// In a frameset, `document.body` is the <frameset>, which draws no other
+// children, so it is skipped the same way.
+const frameset = document.createElement("frameset");
+document.documentElement.appendChild(frameset);
+assert.equal(document.body, frameset);
+const framed = createHost({ position: "fixed", zIndex: "9", mode: "open" });
+assert.equal(framed.host.parentElement, document.documentElement, "a <frameset> is skipped");
+framed.remove();
+frameset.remove();
+document.documentElement.appendChild(body);
+
 console.log("host.test: OK");

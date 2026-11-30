@@ -209,4 +209,16 @@ assert.equal(deferred.length, 1, "a revoke was scheduled");
 deferred[0]!();
 assert.deepEqual(revoked, ["blob:test/1"], "the blob is released afterwards");
 
+// A document with no <body> (an SVG or XML document) still gets its download:
+// the anchor goes on the root element instead.
+const body = document.body;
+body.remove();
+globals.setTimeout = () => 0;
+await exporter.save(0);
+globals.setTimeout = realSetTimeout;
+document.documentElement.appendChild(body);
+assert.equal(clicks.length, 2, "the download was triggered without a <body>");
+assert.equal(clicks[1]!.download, "cat-f001.png");
+assert.equal(document.querySelector("a[download]"), null, "and the anchor is removed");
+
 console.log("exportFrame.test: OK");

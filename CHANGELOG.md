@@ -42,6 +42,10 @@ read on the release.
   it.
 - Letting go of the seek bar with the pointer off it resumes playback. Released
   away from the bar, playback could stay paused.
+- Messages, the pick outline and **Save frame…** work on pages without a
+  `<body>`, such as frameset pages. There, messages and the outline used to
+  stay invisible, and on a page with no `<body>` at all they failed with an
+  error.
 
 ## [0.4.0] — 2026-09-27
 

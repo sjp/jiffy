@@ -102,6 +102,16 @@ export function containingBlockOrigin(host: Element): { x: number; y: number } {
   return { x: 0, y: 0 };
 }
 
+/**
+ * The page's <body>, or the root element when there isn't a usable one. Not
+ * every document has a <body>: an SVG or other XML document has none, and in a
+ * frameset `document.body` is the <frameset>, which renders no other children.
+ */
+export function bodyOrRoot(): Element {
+  const body = document.body;
+  return body?.localName === "body" ? body : document.documentElement;
+}
+
 export interface MountedHost {
   /** The host element in the page. Size, transform and display live here. */
   readonly host: HTMLDivElement;
@@ -151,7 +161,7 @@ export function createHost(options: HostOptions): MountedHost {
   // An `absolute` host goes on <html> so a positioned <body> can't shift it; a
   // `fixed` one resolves against the viewport wherever it sits, so it stays in
   // <body> where page tooling expects an extension's chrome to be.
-  const parent = options.position === "absolute" ? document.documentElement : document.body;
+  const parent = options.position === "absolute" ? document.documentElement : bodyOrRoot();
   parent.appendChild(host);
 
   const shadow = host.attachShadow({ mode: options.mode });

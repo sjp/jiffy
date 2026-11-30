@@ -14,6 +14,7 @@
 //   Download — a temporary `<a download>` pointed at an object URL. This needs
 //     no permission at all, where the `downloads` API would.
 import type { FrameSource } from "../engine/frameSource";
+import { bodyOrRoot } from "./host";
 
 const PNG_TYPE = "image/png";
 
@@ -117,7 +118,7 @@ function download(blob: Blob, filename: string): void {
   link.href = href;
   link.download = filename;
   link.style.display = "none";
-  document.body.appendChild(link);
+  bodyOrRoot().appendChild(link);
   link.click();
   link.remove();
   // Revoking immediately can cancel a download the browser hasn't finished
