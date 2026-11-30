@@ -52,7 +52,7 @@ export type Dispose = typeof DISPOSE_NONE | typeof DISPOSE_BACKGROUND | typeof D
  * A frame's pixels as the container stored them — the compact representation we
  * retain instead of a composited bitmap.
  *
- * - `indexed`: GIF. One byte per pixel into a 3-bytes-per-entry palette, which
+ * - `indexed`: GIF. One byte per pixel into a 256-entry RGBA palette, which
  *   is a quarter of an RGBA patch and exactly what the LZW decode already
  *   produced.
  * - `blob`: WebP/APNG. The frame's own compressed sub-image, rewrapped as a
@@ -64,13 +64,14 @@ export type FramePatch =
       kind: "indexed";
       pixels: Uint8Array;
       /**
-       * Flattened RGB triples; `pixels[i] * 3` indexes it. Covers every index a
-       * byte can hold, so an out-of-table index reads black rather than off the
-       * end (see decode.ts's PALETTE_ENTRIES).
+       * One RGBA pixel per index, packed in the platform's byte order so it
+       * can be stored straight into an `ImageData` through a `Uint32Array`
+       * view; `pixels[i]` indexes it. The transparent index (if any) is 0,
+       * fully transparent. Covers every index a byte can hold, so an
+       * out-of-table index reads opaque black rather than off the end (see
+       * decode.ts's PALETTE_ENTRIES).
        */
-      palette: Uint8Array;
-      /** Palette index that means "transparent", or -1 for none. */
-      transparentIndex: number;
+      palette: Uint32Array;
     }
   | { kind: "blob"; blob: Blob };
 
@@ -294,19 +295,14 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
       stage.height = step.height;
     }
     const image = stageCtx.createImageData(step.width, step.height);
-    // Expand palette indices straight into the (page-realm) canvas buffer.
-    // createImageData zeroes it, so transparent pixels need no write at all.
+    // Expand palette indices straight into the (page-realm) canvas buffer, one
+    // 32-bit store per pixel. The palette is already packed in the order this
+    // view reads it in, and its transparent entry is 0, so every pixel of the
+    // patch is written, transparent ones included.
     const data = unwrapXray(image.data);
-    const { pixels, palette, transparentIndex } = patch;
-    for (let i = 0, o = 0; i < pixels.length; i++, o += 4) {
-      const index = pixels[i]!;
-      if (index === transparentIndex) continue;
-      const c = index * 3;
-      data[o] = palette[c]!;
-      data[o + 1] = palette[c + 1]!;
-      data[o + 2] = palette[c + 2]!;
-      data[o + 3] = 255;
-    }
+    const out = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+    const { pixels, palette } = patch;
+    for (let i = 0; i < pixels.length; i++) out[i] = palette[pixels[i]!]!;
     stageCtx.putImageData(image, 0, 0);
     ctx.drawImage(stage, step.x, step.y);
   };

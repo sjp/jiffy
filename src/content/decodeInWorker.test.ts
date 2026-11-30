@@ -107,13 +107,12 @@ const settled = async (): Promise<void> => {
 // A 2×1 animation the "worker" claims to have decoded: frame 0 black/white,
 // frame 1 the same rect repainted white/black — the shape the real GIF fixture
 // produces, built here directly so the reply doesn't depend on a decode.
-const palette = new Uint8Array([0, 0, 0, 255, 255, 255]); // black, white
+const palette = new Uint32Array(new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]).buffer); // black, white
 const step = (pixels: number[]) => ({
   patch: {
     kind: "indexed" as const,
     pixels: new Uint8Array(pixels),
     palette,
-    transparentIndex: -1,
   },
   x: 0,
   y: 0,

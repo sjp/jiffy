@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
+import { gifFile } from "../test/gifEncoder.ts";
 import { GIF, gifBytes } from "../test/gifFixture.ts";
 import {
   assertDecodeBudget,
@@ -124,20 +125,111 @@ animexts.source.close();
 // ---- the palette covers every index a pixel byte can name ----------------
 // A GIF's colour table may be shorter than the indices its pixels name (a
 // malformed file, or a local table smaller than its own maximum). Padding the
-// flattened palette to the full 256 entries makes such a pixel opaque black
-// with no bounds check in the per-pixel expansion loop.
+// palette to the full 256 entries makes such a pixel opaque black with no
+// bounds check in the per-pixel expansion loop.
 {
   const decoded = await decode(gifBytes());
   const patch = decoded.source.detach!().steps[0]!.patch;
   assert.equal(patch?.kind, "indexed", "GIF frames are indexed patches");
   const { palette } = patch;
-  assert.equal(palette.length, 256 * 3, "palette spans every index a byte holds");
-  // The fixture declares two colours; everything past them is black.
+  assert.equal(palette.length, 256, "palette spans every index a byte holds");
+  // The fixture declares two colours; everything past them is opaque black.
+  const rgba = new Uint8Array(palette.buffer);
+  assert.deepEqual(Array.from(rgba.subarray(0, 8)), [...black, ...white], "declared colours");
   assert.deepEqual(
-    Array.from(palette.subarray(6)),
-    Array.from({ length: palette.length - 6 }, () => 0),
-    "indices past the declared table are black",
+    Array.from(rgba.subarray(8)),
+    Array.from({ length: rgba.length - 8 }, (_, i) => (i % 4 === 3 ? 255 : 0)),
+    "indices past the declared table are opaque black",
   );
+}
+
+// ---- transparency, local tables and out-of-table indices, pixel by pixel --
+// Each frame's palette is built from its own colour table and transparent
+// index, and expanded one 32-bit store per pixel. Pin what that produces
+// against colours worked out by hand from the file: a transparent index shows
+// the frame underneath, a local table overrides the global one, an index past
+// a short table is opaque black, and frames sharing a table and transparent
+// index share one palette.
+{
+  const red = [255, 0, 0, 255];
+  const green = [0, 255, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const yellow = [255, 255, 0, 255];
+  const bytes = gifFile({
+    width: 3,
+    height: 2,
+    globalTable: [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0], // red, green, blue, yellow
+    frames: [
+      { width: 3, height: 2, pixels: [0, 1, 2, 3, 2, 1], gce: { delay: 10 } },
+      // Same size, index 1 transparent: only the 0s and 2s paint.
+      {
+        width: 3,
+        height: 2,
+        pixels: [1, 1, 0, 2, 1, 1],
+        gce: { delay: 10, transparentIndex: 1 },
+      },
+      // Same table and transparent index as the frame before.
+      {
+        width: 3,
+        height: 2,
+        pixels: [1, 3, 1, 1, 1, 1],
+        gce: { delay: 10, transparentIndex: 1 },
+      },
+      // A two-colour local table (white, black) and pixels naming indices 2
+      // and 3, past its end.
+      {
+        left: 1,
+        width: 2,
+        height: 1,
+        pixels: [3, 0],
+        localTable: [255, 255, 255, 0, 0, 0],
+        minCodeSize: 2,
+        gce: { delay: 10 },
+      },
+    ],
+  });
+  const decoded = await decode(bytes.buffer.slice(0) as ArrayBuffer);
+  const rows = async (i: number) => {
+    const frame = await copyFrame(decoded.source, i);
+    return [0, 1].map((y) => [0, 1, 2].map((x) => pixelAt(frame, x, y)));
+  };
+  assert.deepEqual(
+    await rows(0),
+    [
+      [red, green, blue],
+      [yellow, blue, green],
+    ],
+    "frame 0",
+  );
+  assert.deepEqual(
+    await rows(1),
+    [
+      [red, green, red],
+      [blue, blue, green],
+    ],
+    "frame 1",
+  );
+  assert.deepEqual(
+    await rows(2),
+    [
+      [red, yellow, red],
+      [blue, blue, green],
+    ],
+    "frame 2",
+  );
+  assert.deepEqual(
+    await rows(3),
+    [
+      [red, black, white],
+      [blue, blue, green],
+    ],
+    "frame 3: past a short local table is opaque black",
+  );
+  const steps = decoded.source.detach!().steps;
+  const palettes = steps.map((step) => (step.patch as { palette: Uint32Array }).palette);
+  assert.notEqual(palettes[0], palettes[1], "a different transparent index, its own palette");
+  assert.equal(palettes[1], palettes[2], "same table and transparent index share a palette");
+  assert.equal(new Uint8Array(palettes[1]!.buffer)[4 + 3], 0, "the transparent entry is clear");
 }
 
 // ---- the browser's short-delay rule --------------------------------------

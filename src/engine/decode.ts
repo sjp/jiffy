@@ -7,7 +7,7 @@
 // keeping a full-canvas bitmap only every KEYFRAME_INTERVAL frames.
 //
 // The patch we retain is the palette-indexed LZW output rather than an RGBA
-// expansion: one byte per pixel plus a ≤768-byte palette, a quarter of the RGBA
+// expansion: one byte per pixel plus a 1 KB palette, a quarter of the RGBA
 // cost, and it's what the LZW decode produces anyway. Expanding it back to RGBA
 // happens per patch draw during playback (see frameSource's drawIndexed).
 
@@ -77,41 +77,59 @@ const toDispose = (disposalType: number | undefined): Dispose =>
 /**
  * Every index a GIF's one-byte pixels can name. A colour table is allowed to be
  * shorter, and a malformed file (or one whose local table is smaller than its
- * largest index) then points past the end of it. Padding the flattened palette
- * out to the full index space makes that pixel opaque black without a bounds
- * check inside the per-pixel expansion loop. The padding costs at most 768 bytes per table.
+ * largest index) then points past the end of it. Padding the palette out to the
+ * full index space makes that pixel opaque black without a bounds check inside
+ * the per-pixel expansion loop.
  */
 const PALETTE_ENTRIES = 256;
 
 /**
- * Copy a colour table out of the file into the packed triples the frame source
- * indexes. Frames of a GIF using the global colour table share one table, so the
- * copy is shared too — a per-frame copy would cost 768 bytes × frameCount for
- * nothing. An image with no table at all (neither local nor global) is black.
+ * Build the palette the frame source expands a patch through: one RGBA pixel
+ * per index, packed into a `Uint32Array` so expanding a pixel is a single 32-bit
+ * store. The bytes are written through a byte view of the same buffer, so the
+ * packing matches the platform's byte order without having to know it, and the
+ * `ImageData` a patch is expanded into reads them back in R, G, B, A order.
+ *
+ * Every entry is opaque except the frame's transparent index, which is left at
+ * 0 — a value no opaque entry can have, as its alpha byte is 0xff. Frames of a
+ * GIF that use the same colour table with the same transparent index (nearly
+ * always all of them, for the global table) share one palette — a per-frame
+ * copy would cost 1 KB × frameCount for nothing. An image with no table at all
+ * (neither local nor global) is black.
  */
-function flattenPalette(
+function rgbaPalette(
   bytes: Uint8Array,
   table: GifColorTable | undefined,
-  cache: Map<number, Uint8Array>,
-): Uint8Array {
-  const key = table?.offset ?? -1;
+  transparentIndex: number,
+  cache: Map<string, Uint32Array>,
+): Uint32Array {
+  const key = `${table?.offset ?? -1}:${transparentIndex}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const entries = table?.entries ?? 0;
-  const flat = new Uint8Array(Math.max(entries, PALETTE_ENTRIES) * 3);
-  if (table) flat.set(bytes.subarray(table.offset, table.offset + entries * 3));
-  cache.set(key, flat);
-  return flat;
+  const palette = new Uint32Array(PALETTE_ENTRIES);
+  const out = new Uint8Array(palette.buffer);
+  const entries = Math.min(table?.entries ?? 0, PALETTE_ENTRIES);
+  for (let i = 0, s = table?.offset ?? 0; i < PALETTE_ENTRIES; i++, s += 3) {
+    if (i === transparentIndex) continue;
+    const o = i * 4;
+    if (i < entries) {
+      out[o] = bytes[s] ?? 0;
+      out[o + 1] = bytes[s + 1] ?? 0;
+      out[o + 2] = bytes[s + 2] ?? 0;
+    }
+    out[o + 3] = 0xff;
+  }
+  cache.set(key, palette);
+  return palette;
 }
 
 /** Decompress one GIF image into the frame source's replayable step. */
-function toStep(bytes: Uint8Array, image: GifImage, palettes: Map<number, Uint8Array>): FrameStep {
+function toStep(bytes: Uint8Array, image: GifImage, palettes: Map<string, Uint32Array>): FrameStep {
   return {
     patch: {
       kind: "indexed",
       pixels: decodeGifImage(bytes, image),
-      palette: flattenPalette(bytes, image.colorTable, palettes),
-      transparentIndex: image.transparentIndex ?? -1,
+      palette: rgbaPalette(bytes, image.colorTable, image.transparentIndex ?? -1, palettes),
     },
     x: image.left,
     y: image.top,
@@ -171,7 +189,7 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
     ),
   );
 
-  const palettes = new Map<number, Uint8Array>();
+  const palettes = new Map<string, Uint32Array>();
   const steps: FrameStep[] = [];
   const frames: Frame[] = [];
   let elapsed = 0;

@@ -54,9 +54,11 @@ const rand = (n: number): number => {
   return seed % n;
 };
 
+/** Pack RGBA quads into the per-index `Uint32Array` an indexed patch carries. */
+const packPalette = (rgba: number[]): Uint32Array => new Uint32Array(Uint8Array.from(rgba).buffer);
+
 // 4 colours; index 3 is transparent, so patches punch holes as well as paint.
-const PALETTE = Uint8Array.from([255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]);
-const TRANSPARENT_INDEX = 3;
+const PALETTE = packPalette([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0]);
 
 function randomStep(): FrameStep {
   const x = rand(WIDTH);
@@ -73,7 +75,6 @@ function randomStep(): FrameStep {
       kind: "indexed",
       pixels,
       palette: PALETTE,
-      transparentIndex: TRANSPARENT_INDEX,
     },
     x,
     y,
