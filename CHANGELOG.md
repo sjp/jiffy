@@ -37,6 +37,13 @@ read on the release.
   each time a frame is redrawn during playback. Each pixel's colour is now
   looked up and written in one step instead of four, and a frame the same size
   as the one before reuses its buffer instead of allocating a new one.
+- The check that refuses an image too large to play safely now counts all the
+  memory the player needs, not only the frames it keeps. A few recently shown
+  frames, the canvases it draws with, and the copies kept for frames that
+  revert to the one before were left out, so an animation with a very large
+  canvas but few frames could be let through and then exhaust the tab's memory
+  instead of being refused with a message. Those copies are also handed over
+  from the background decoder instead of being duplicated on the way.
 
 ### Fixed
 
