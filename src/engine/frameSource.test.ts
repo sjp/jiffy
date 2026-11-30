@@ -483,6 +483,93 @@ assert.ok(
   }
 }
 
+// ---- a same-size patch reuses the staged pixels, and nothing bleeds through --
+// Consecutive indexed patches of one size share the staging buffer instead of
+// allocating a new one per frame. Every pixel is rewritten, transparent ones as
+// 0, so a transparent pixel shows the canvas underneath rather than whatever the
+// previous patch staged there. Checked against colours worked out by hand.
+{
+  const ctxProto = Object.getPrototypeOf(new FakeOffscreenCanvas(1, 1).getContext()) as {
+    createImageData: (...args: unknown[]) => unknown;
+  };
+  const realCreate = ctxProto.createImageData;
+  let created = 0;
+  ctxProto.createImageData = function (this: unknown, ...args: unknown[]) {
+    created++;
+    return realCreate.apply(this, args);
+  };
+  const red = [255, 0, 0, 255];
+  const green = [0, 255, 0, 255];
+  const blue = [0, 0, 255, 255];
+  const clear = [0, 0, 0, 0];
+  const patch = (width: number, height: number, pixels: number[], x = 0): FrameStep => ({
+    patch: { kind: "indexed", pixels: Uint8Array.from(pixels), palette: PALETTE },
+    x,
+    y: 0,
+    width,
+    height,
+    clear: false,
+    dispose: DISPOSE_NONE,
+  });
+  try {
+    const source = await createFrameSource({
+      width: 3,
+      height: 2,
+      keyframeInterval: 1,
+      steps: [
+        patch(3, 2, [0, 0, 0, 1, 1, 1]),
+        patch(3, 2, [3, 2, 3, 3, 3, 0]), // same size: reused, mostly transparent
+        patch(1, 1, [2], 2), // a different size
+        patch(3, 2, [3, 3, 3, 3, 2, 3]), // back to the first size
+      ],
+    });
+    assert.equal(created, 3, "a same-size patch reuses the staged ImageData");
+    const rows = async (i: number) => {
+      const frame = await copyFrame(source, i);
+      return [0, 1].map((y) => [0, 1, 2].map((x) => pixelAt(frame, x, y)));
+    };
+    assert.deepEqual(
+      await rows(0),
+      [
+        [red, red, red],
+        [green, green, green],
+      ],
+      "frame 0",
+    );
+    assert.deepEqual(
+      await rows(1),
+      [
+        [red, blue, red],
+        [green, green, red],
+      ],
+      "frame 1",
+    );
+    assert.deepEqual(
+      await rows(2),
+      [
+        [red, blue, blue],
+        [green, green, red],
+      ],
+      "frame 2",
+    );
+    assert.deepEqual(
+      await rows(3),
+      [
+        [red, blue, blue],
+        [green, blue, red],
+      ],
+      "frame 3",
+    );
+    source.close();
+    // And a patch-free start: the transparent entry really is clear.
+    const lone = await createFrameSource({ width: 1, height: 1, steps: [patch(1, 1, [3])] });
+    assert.deepEqual(pixelAt(await copyFrame(lone, 0), 0, 0), clear, "transparent on blank");
+    lone.close();
+  } finally {
+    ctxProto.createImageData = realCreate;
+  }
+}
+
 // ---- only an animation that reads pixels back asks for a CPU canvas --------
 // `willReadFrequently` makes every draw onto the work canvas a software one in
 // Chromium; it's worth that only when a DISPOSE_PREVIOUS snapshot reads it back.

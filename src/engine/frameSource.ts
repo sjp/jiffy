@@ -280,30 +280,41 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
   // composites source-over and honours transparency.
   let stage: OffscreenCanvas | null = null;
   let stageCtx: OffscreenCanvasRenderingContext2D | null = null;
+  // The staged patch's pixels, kept for the next patch of the same size — the
+  // common case, as many GIFs patch the whole canvas every frame — so it isn't
+  // reallocated per frame. `stagePixels` is a 32-bit view of the same buffer.
+  let stageImage: ImageData | null = null;
+  let stagePixels: Uint32Array | null = null;
 
   /** Paint an indexed patch through the staging canvas. */
   const drawIndexed = (step: FrameStep, patch: Extract<FramePatch, { kind: "indexed" }>): void => {
-    if (step.width === 0 || step.height === 0) return; // nothing to stage
+    const { width: w, height: h } = step;
+    if (w === 0 || h === 0) return; // nothing to stage
     if (!stage || !stageCtx) {
-      stage = new OffscreenCanvas(step.width, step.height);
+      stage = new OffscreenCanvas(w, h);
       stageCtx = stage.getContext("2d");
       if (!stageCtx) throw new Error("frameSource: failed to acquire patch 2D context");
-    } else {
-      // Assigning either dimension resets the canvas, so the previous patch
-      // can't bleed through; putImageData below covers it entirely regardless.
-      stage.width = step.width;
-      stage.height = step.height;
+    } else if (stage.width !== w || stage.height !== h) {
+      // Only resize on a change: assigning a dimension reallocates the canvas,
+      // and putImageData below replaces every pixel of it regardless.
+      stage.width = w;
+      stage.height = h;
     }
-    const image = stageCtx.createImageData(step.width, step.height);
-    // Expand palette indices straight into the (page-realm) canvas buffer, one
-    // 32-bit store per pixel. The palette is already packed in the order this
-    // view reads it in, and its transparent entry is 0, so every pixel of the
-    // patch is written, transparent ones included.
-    const data = unwrapXray(image.data);
-    const out = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+    if (!stageImage || !stagePixels || stageImage.width !== w || stageImage.height !== h) {
+      stageImage = stageCtx.createImageData(w, h);
+      // A 32-bit view of the (page-realm) canvas buffer, so expanding a pixel
+      // is one store.
+      const data = unwrapXray(stageImage.data);
+      stagePixels = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+    }
+    // The palette is already packed in the order this view reads it in, and its
+    // transparent entry is 0, so every pixel of the patch is written,
+    // transparent ones included — nothing of the previous patch survives, and
+    // the reused buffer needs no clearing first.
+    const out = stagePixels;
     const { pixels, palette } = patch;
-    for (let i = 0; i < pixels.length; i++) out[i] = palette[pixels[i]!]!;
-    stageCtx.putImageData(image, 0, 0);
+    for (let i = 0; i < out.length; i++) out[i] = palette[pixels[i]!]!;
+    stageCtx.putImageData(stageImage, 0, 0);
     ctx.drawImage(stage, step.x, step.y);
   };
 
