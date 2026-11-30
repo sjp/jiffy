@@ -34,8 +34,30 @@ for (const host of [
   "[fc00::1]",
   "[fd12:3456::1]",
   "[fe80::1]",
-  "[::ffff:10.0.0.1]", // IPv4-mapped
+  "[::ffff:10.0.0.1]", // IPv4-mapped, dotted
+  "[::ffff:a00:1]", // …and the hex form URL.hostname actually gives
+  "[::ffff:c0a8:101]", // ::ffff:192.168.1.1
+  "[::ffff:7f00:1]", // ::ffff:127.0.0.1
+  "[0:0:0:0:0:ffff:a00:1]", // uncompressed
+  "[::a00:1]", // IPv4-compatible ::10.0.0.1
+  "[64:ff9b::a00:1]", // NAT64 of 10.0.0.1
+  "[64:ff9b::c0a8:101]", // NAT64 of 192.168.1.1
+  "[ff02::1]", // multicast
+  "[not-an-address]", // unparseable — refused rather than guessed at
+  "localhost.", // a trailing dot names the same host
+  "LOCALHOST.",
+  "intranet.",
+  "app.localhost.",
+  "nas.local.",
+  "localhost..",
+  "198.18.0.1", // benchmarking
+  "198.19.255.255",
+  "224.0.0.1", // multicast
+  "239.255.255.250",
+  "240.0.0.1", // reserved
+  "255.255.255.255", // broadcast
   "", // a file: page has no host
+  ".", // just the trailing dot of nothing
 ]) {
   assert.equal(isPrivateHost(host), true, `${host || "<empty>"} is private`);
 }
@@ -62,6 +84,15 @@ for (const host of [
   "[2001:db8::1]",
   "[fe00::1]",
   "[fec0::1]",
+  "[::ffff:808:808]", // ::ffff:8.8.8.8 — mapped, but public
+  "[64:ff9b::808:808]", // NAT64 of 8.8.8.8
+  "[64:ff9c::a00:1]", // not the NAT64 prefix
+  "[2001:db8::a00:1]", // a v4-looking tail outside any embedding prefix
+  "[feff::1]", // just below multicast
+  "example.com.", // trailing dot on a public name
+  "198.17.255.255",
+  "198.20.0.1",
+  "223.255.255.255",
 ]) {
   assert.equal(isPrivateHost(host), host === "notlocal", `${host} is public`);
 }
@@ -79,6 +110,18 @@ assert.doesNotThrow(
 );
 assert.doesNotThrow(reach("http://10.0.0.1/a.gif", "file:///home/me/x.html"), "local file page");
 assert.doesNotThrow(reach("https://cdn.example.com/a.gif", "https://example.com/"));
+// The forms the URL parser rewrites must still be caught after parsing.
+for (const url of [
+  "http://[::ffff:10.0.0.1]/a.gif",
+  "http://localhost./a.gif",
+  "http://intranet./a.gif",
+  "http://[64:ff9b::192.168.1.1]/a.gif",
+  "http://198.18.0.1/a.gif",
+  "http://224.0.0.1/a.gif",
+]) {
+  assert.throws(reach(url, "https://example.com/"), /Refusing to fetch/, `${url} refused`);
+}
+assert.doesNotThrow(reach("https://example.com./a.gif", "https://example.com/"));
 // data: has no host to judge and carries its bytes inline.
 assert.doesNotThrow(reach("data:image/gif;base64,AAAA", "https://example.com/"));
 

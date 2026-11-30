@@ -99,26 +99,62 @@ export function assertImageContentType(response: Response): void {
 }
 
 /**
+ * Split an IPv6 address (no brackets) into its eight 16-bit groups, or null if
+ * it isn't one. Accepts `::` compression and a dotted-quad tail, though
+ * `URL.hostname` always gives the compressed hex form (`::ffff:a00:1`).
+ */
+function ipv6Groups(addr: string): number[] | null {
+  let text = addr;
+  const quad = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (quad) {
+    const [a, b, c, d] = quad.slice(1).map(Number) as [number, number, number, number];
+    if ([a, b, c, d].some((n) => n > 255)) return null;
+    text = `${text.slice(0, quad.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const parse = (part: string) =>
+    part === ""
+      ? []
+      : part.split(":").map((h) => (/^[0-9a-f]{1,4}$/.test(h) ? parseInt(h, 16) : NaN));
+  const head = parse(halves[0] ?? "");
+  const tail = halves.length === 2 ? parse(halves[1] ?? "") : [];
+  if ([...head, ...tail].some(Number.isNaN)) return null;
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  return [...head, ...Array.from({ length: fill }, () => 0), ...tail];
+}
+
+/**
  * Is `hostname` (as `URL.hostname` gives it) somewhere only this machine or this
- * network can reach? Covers loopback, the RFC 1918 / CGNAT / link-local IPv4
- * ranges, IPv6 loopback, unique-local and link-local, and the names that can't
- * resolve publicly: `localhost`, mDNS `.local`, and any single-label host
- * (`http://intranet/…`).
+ * network can reach, or not a single public host at all? Covers loopback, the
+ * RFC 1918 / CGNAT / link-local / benchmarking (198.18/15) IPv4 ranges,
+ * multicast and reserved IPv4 (224/4 and up), IPv6 loopback, unique-local,
+ * link-local and multicast, IPv6 forms that embed an IPv4 address (mapped
+ * `::ffff:a.b.c.d`, compatible `::a.b.c.d`, NAT64 `64:ff9b::a.b.c.d`), and the
+ * names that can't resolve publicly: `localhost`, mDNS `.local`, and any
+ * single-label host (`http://intranet/…`). A trailing dot (`localhost.`) names
+ * the same host as without it, so it is ignored.
  *
  * Approximate by design — it is a policy check, not a resolver, and DNS can
  * still point a public name at a private address. It stops the obvious case.
  */
 export function isPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
   if (host === "") return true; // e.g. a file: page
   if (host.startsWith("[")) {
-    const addr = host.slice(1, -1);
-    if (addr === "::" || addr === "::1") return true;
-    if (/^f[cd]/.test(addr)) return true; // fc00::/7, unique-local
-    if (/^fe[89ab]/.test(addr)) return true; // fe80::/10, link-local
-    // ::ffff:10.0.0.1 and friends — judge the embedded IPv4 address.
-    const mapped = /(\d+\.\d+\.\d+\.\d+)$/.exec(addr);
-    return mapped?.[1] != null && isPrivateHost(mapped[1]);
+    const g = ipv6Groups(host.slice(1, -1));
+    if (g == null) return true; // not an address we can judge — refuse it
+    const [g0 = 0, g1 = 0, , , , g5 = 0, g6 = 0, g7 = 0] = g;
+    if (g.slice(0, 7).every((n) => n === 0) && g7 <= 1) return true; // :: and ::1
+    if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7, unique-local
+    if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10, link-local
+    if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8, multicast
+    // An IPv4 address inside an IPv6 one reaches that IPv4 host, so judge it.
+    const embedsV4 =
+      (g.slice(0, 5).every((n) => n === 0) && (g5 === 0xffff || g5 === 0)) || // ::ffff:0:0/96, ::/96
+      (g0 === 0x64 && g1 === 0xff9b && g.slice(2, 6).every((n) => n === 0)); // 64:ff9b::/96
+    return embedsV4 && isPrivateHost(`${g6 >> 8}.${g6 & 255}.${g7 >> 8}.${g7 & 255}`);
   }
   const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
   if (v4) {
@@ -128,10 +164,12 @@ export function isPrivateHost(hostname: string): boolean {
       a === 0 ||
       a === 10 ||
       a === 127 ||
+      a >= 224 || // multicast, reserved and broadcast
       (a === 100 && b >= 64 && b <= 127) ||
       (a === 169 && b === 254) ||
       (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
+      (a === 192 && b === 168) ||
+      (a === 198 && (b === 18 || b === 19)) // benchmarking
     );
   }
   return (

@@ -214,6 +214,9 @@ for (const url of [
   "http://nas.local/a.gif",
   "http://[::1]/a.gif",
   "http://[fd00::1]/a.gif",
+  "http://[::ffff:10.0.0.1]/a.gif",
+  "http://localhost./a.gif",
+  "http://intranet./a.gif",
 ]) {
   assert.match(errorOf(await run(url)), /Refusing to fetch/, `${url} refused for a public page`);
 }

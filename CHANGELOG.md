@@ -89,6 +89,17 @@ read on the release.
   stay invisible, and on a page with no `<body>` at all they failed with an
   error.
 
+### Security
+
+- With access to all sites turned on, a public page can no longer get Jiffy to
+  fetch an image from your local network or this computer by writing the
+  address in a less obvious form. Addresses with a trailing dot
+  (`http://localhost./`, `http://intranet./`) and private IPv4 addresses
+  written inside an IPv6 address (`http://[::ffff:10.0.0.1]/`, or the NAT64
+  form `64:ff9b::…`) used to get past the check. Benchmarking (`198.18.0.0/15`),
+  multicast, reserved and broadcast addresses, and IPv6 multicast, are refused
+  as well now.
+
 ## [0.4.0] — 2026-09-27
 
 ### Added
