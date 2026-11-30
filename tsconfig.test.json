@@ -17,6 +17,9 @@
     "noEmit": false,
     "emitDeclarationOnly": true,
     "declarationDir": "node_modules/.cache/tsc-test",
+    /* A composite project writes a .tsbuildinfo even under --noEmit; keep it
+       beside the declarations rather than in the repo root. */
+    "tsBuildInfoFile": "node_modules/.cache/tsc-test/tsconfig.test.tsbuildinfo",
     "types": ["node", "jsdom", "firefox-webext-browser"],
     /* ES2023 for `findLast`, which the tests use to pick a host out of the DOM. */
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
