@@ -225,6 +225,12 @@
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
+/* Opened downwards when there is no room above (see Controls). */
+.menu.below {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
 .menu-panel {
   display: flex;
   flex-direction: column;

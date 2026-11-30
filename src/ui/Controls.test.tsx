@@ -314,6 +314,42 @@ await act(() => engine.seekToIndex(0));
 await act(() => rowLabelled("Save frame…")!.click());
 assert.deepEqual(exported.at(-1), ["save", 0], "save acts on the frame on screen");
 
+// ---- the menu stays on screen --------------------------------------------
+// It opens upwards, but not off the top of the screen: near the top it opens
+// downwards, and either way it is held to the room it has. jsdom has no
+// layout, so the menu's anchor and its natural height are handed in.
+{
+  const settingsBox = container.querySelector<HTMLElement>(".settings")!;
+  const realScrollHeight = Object.getOwnPropertyDescriptor(
+    window.Element.prototype,
+    "scrollHeight",
+  );
+  let anchorTop = 0;
+  settingsBox.getBoundingClientRect = () =>
+    ({ top: anchorTop, bottom: anchorTop + 44, height: 44 }) as DOMRect;
+  Object.defineProperty(window.Element.prototype, "scrollHeight", {
+    configurable: true,
+    get: () => 300,
+  });
+  const menu = () => container.querySelector<HTMLElement>(".menu")!;
+
+  // jsdom's innerHeight is 768. 40px down: 24px of room above, 692 below.
+  anchorTop = 40;
+  await act(() => cog.click());
+  assert.ok(menu().classList.contains("below"), "near the top, the menu opens downwards");
+  assert.equal(menu().style.maxHeight, "min(60vh, 668px)", "…held to the room below");
+  await press("Escape");
+
+  anchorTop = 500;
+  await act(() => cog.click());
+  assert.ok(!menu().classList.contains("below"), "with room above, it opens upwards");
+  assert.equal(menu().style.maxHeight, "min(60vh, 484px)", "…held to the room above");
+  await press("Escape");
+
+  delete (settingsBox as unknown as Record<string, unknown>).getBoundingClientRect;
+  Object.defineProperty(window.Element.prototype, "scrollHeight", realScrollHeight!);
+}
+
 // ---- the move handle is reachable from the keyboard ----------------------
 // The grip advertises itself as a button, so it has to be operable as one: it
 // takes focus, the arrows nudge the bar (Shift for a single pixel) and

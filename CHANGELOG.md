@@ -82,6 +82,10 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- The ⚙ menu opens downwards when the player bar is too near the top of the
+  screen for it to open upwards, instead of putting its first rows off the top
+  where they can't be tapped or clicked. Either way it stays within the screen,
+  and scrolls if it has to.
 - Dragging the player bar past the right edge of a phone screen no longer
   carries it off the screen for good. The mobile browser widened the page to
   take in the overhanging bar, and the next drag was kept on that wider page.

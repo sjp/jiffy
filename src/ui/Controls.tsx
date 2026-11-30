@@ -7,7 +7,7 @@
 // few fields it draws (playing, frame count) and the per-frame clock goes to
 // <Position> alone; with several players running, each frame re-renders two
 // small components instead of the whole bar, its menu rows and its icons.
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import type { Engine, EngineState } from "../engine/types";
 import {
@@ -78,6 +78,34 @@ export interface ControlsProps {
    * — e.g. in component tests — means no export rows at all.
    */
   frameActions?: FrameActions;
+}
+
+// The gap between the bar and its menu, and the least it keeps from the
+// viewport's edge.
+const MENU_GAP_PX = 8;
+
+/** Which way the ⚙ menu opens, and how tall it may be to stay on screen. */
+interface MenuFit {
+  below: boolean;
+  maxHeight: number;
+}
+
+/**
+ * Where the menu fits. It opens upwards, but a bar near the top of the screen
+ * (dragged there, or under an image at the top of the page) would push its
+ * first rows off it, out of reach of a tap — and a phone's 44px rows make that
+ * likely. So it opens downwards when it doesn't fit above and there is more
+ * room below, and either way it is held to the room it has, scrolling past it.
+ * Null with no layout to measure (jsdom).
+ */
+function fitMenu(menu: HTMLElement): MenuFit | null {
+  const anchor = (menu.offsetParent ?? menu.parentElement)?.getBoundingClientRect();
+  if (!anchor || anchor.height === 0) return null;
+  const viewport = document.scrollingElement?.clientHeight || window.innerHeight;
+  const above = anchor.top - 2 * MENU_GAP_PX;
+  const below = viewport - anchor.bottom - 2 * MENU_GAP_PX;
+  const down = menu.scrollHeight > above && below > above;
+  return { below: down, maxHeight: Math.max(down ? below : above, 0) };
 }
 
 // How long a keyboard change's confirmation ("Speed: 2×") stays up.
@@ -205,6 +233,16 @@ export function Controls({
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [menuOpen]);
+
+  // Measured once the menu is in the DOM and before it is painted, so it never
+  // shows in the wrong place. A layout effect also runs before the menu's own
+  // effect focuses its first row, which would otherwise scroll the page to a
+  // row stranded off the top of the screen.
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuFit, setMenuFit] = useState<MenuFit | null>(null);
+  useLayoutEffect(() => {
+    if (menuOpen && menuRef.current) setMenuFit(fitMenu(menuRef.current));
   }, [menuOpen]);
 
   const closeMenu = (): void => {
@@ -399,7 +437,11 @@ export function Controls({
           <CogIcon />
         </button>
         {menuOpen && (
-          <div class="menu">
+          <div
+            class={menuFit?.below ? "menu below" : "menu"}
+            ref={menuRef}
+            style={menuFit ? { maxHeight: `min(60vh, ${menuFit.maxHeight}px)` } : undefined}
+          >
             <SettingsMenu
               config={SETTINGS_CONFIG}
               settings={settings}
