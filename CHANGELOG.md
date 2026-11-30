@@ -24,6 +24,9 @@ read on the release.
   scrolling, such as a lazy-loader fading the image in after it loads or a
   gallery turning it with a CSS transition. The player used to stay at the
   opacity and angle it started with until the page was scrolled.
+- If the player fails partway through starting up, the image comes back as it
+  was. It used to stay hidden under a frozen frame with no controls to close
+  it, and picking it again stacked a second player on top.
 
 ## [0.4.0] — 2026-09-27
 
