@@ -484,6 +484,67 @@ ctrl.teardownAll();
   document.body.replaceChildren();
 }
 
+// ---- a throw from the overlay itself leaves nothing behind -----------------
+// The step before the controls: nothing has been put on the page yet that the
+// unwind could miss, but the frame source is already open and must be closed,
+// and the image must be pickable again.
+{
+  const statuses: string[] = [];
+  let closedHere = 0;
+  let mounted = 0;
+  let failOverlay = true;
+  const overlayFailDeps = {
+    fetchBytes: async () => new ArrayBuffer(8),
+    decode: async () => ({
+      frames: [
+        { time: 100, delay: 100 },
+        { time: 200, delay: 100 },
+      ],
+      source: {
+        width: 4,
+        height: 4,
+        frameCount: 2,
+        withBitmap: () => undefined,
+        close: () => closedHere++,
+      },
+      duration: 200,
+      repeat: Infinity,
+    }),
+    createEngine: () => ({
+      setLoop: () => {},
+      setRepeat: () => {},
+      setSpeed: () => {},
+      setReverse: () => {},
+      setPingPong: () => {},
+    }),
+    createOverlay: () => {
+      if (failOverlay) throw new Error("no 2d context");
+      return { canvas: document.createElement("canvas"), destroy: () => {} };
+    },
+    mountControls: () => {
+      mounted++;
+      return () => {};
+    },
+  } as never;
+  const overlayCtrl = createController(overlayFailDeps);
+  const img = imgWith("http://x/overlay-fails.gif");
+  document.body.appendChild(img);
+  await overlayCtrl.processImage(img, (s) => statuses.push(s));
+
+  assert.deepEqual(statuses, ["loading", "error"], "a failed overlay reports an error");
+  assert.equal(closedHere, 1, "the frame source is closed when the overlay fails");
+  assert.equal(mounted, 0, "no controls are mounted when the overlay fails");
+  assert.equal(overlayCtrl.instances.size, 0, "a failed overlay registers no instance");
+
+  failOverlay = false;
+  await overlayCtrl.processImage(img);
+  assert.equal(overlayCtrl.instances.size, 1, "a re-pick after a failed overlay registers");
+  assert.equal(mounted, 1, "…with one set of controls");
+  overlayCtrl.teardownAll();
+  assert.equal(closedHere, 2, "…and its own frame source, closed on teardown");
+  document.body.replaceChildren();
+}
+
 // ---- a throw from the engine still closes the frame source ----------------
 {
   let closedHere = 0;
