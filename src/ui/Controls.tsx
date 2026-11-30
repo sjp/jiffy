@@ -262,7 +262,7 @@ export function Controls({
           }
           return;
         }
-        if (handleControlKey(event.key, engine)) event.preventDefault();
+        if (handleControlKey(event, engine)) event.preventDefault();
       }}
     >
       {onDragStart && (

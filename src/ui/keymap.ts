@@ -7,21 +7,50 @@
 import type { Engine } from "../engine/types";
 
 /**
+ * The parts of a keydown the map reads. A real `KeyboardEvent` is one; tests
+ * pass plain objects.
+ */
+export interface KeyInput {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  getModifierState?: (key: string) => boolean;
+}
+
+/**
+ * Whether a Ctrl, Cmd or Alt chord is held, which belongs to the browser or the
+ * OS (Cmd+[ and Alt+← go back a page, Ctrl+. and friends are taken too) and is
+ * never one of ours. AltGr is the exception: on Windows it reports as Ctrl+Alt,
+ * and it is how many layouts type `[`, `]` or `?` at all, so `key` already
+ * holds the character the user meant. Shift is allowed, since it is how `?`
+ * and `L` get typed.
+ */
+function isChord(input: KeyInput): boolean {
+  if (input.metaKey) return true;
+  if (!input.ctrlKey && !input.altKey) return false;
+  return input.getModifierState?.("AltGraph") !== true;
+}
+
+/**
  * Handle one keydown for a controlled GIF. Returns true if the key was handled
  * (the caller should `preventDefault` to stop e.g. Space scrolling the page).
  * `engine.step` pauses playback itself, so the arrow keys behave exactly like
  * the step buttons without pausing here first.
  */
-export function handleControlKey(key: string, engine: Engine): boolean {
-  switch (key) {
+export function handleControlKey(input: KeyInput, engine: Engine): boolean {
+  if (isChord(input)) return false;
+  switch (input.key) {
     case " ":
     case "Spacebar": // legacy key value for Space
       engine.toggle();
       return true;
     case "ArrowLeft":
+    case ",": // the video-player convention for a frame back
       engine.step(-1);
       return true;
     case "ArrowRight":
+    case ".":
       engine.step(1);
       return true;
     case "Home":

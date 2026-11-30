@@ -94,11 +94,14 @@ Click the player bar (or Tab to it) to focus it, then:
 | --------- | ----------------------------- |
 | `Space`   | Play / Pause                  |
 | `←` / `→` | Step one frame back / forward |
+| `,` / `.` | Step one frame back / forward |
 | `Home`    | Jump to the first frame       |
 | `End`     | Jump to the last frame        |
 
 Shortcuts only affect the player bar you've focused — they won't disturb other
-GIFs on the page or get in the way when you're typing in a text box.
+GIFs on the page or get in the way when you're typing in a text box. Keys held
+with Ctrl, Cmd or Alt are left to the browser, so shortcuts like Alt+← (back)
+still work while the bar has focus.
 
 ## Known limitations
 

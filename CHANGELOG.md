@@ -14,7 +14,15 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ## [Unreleased]
 
+### Added
+
+- `,` and `.` step a frame back and forward, as `←` and `→` do, following the
+  video-player convention.
+
 ### Changed
+
+- The player bar's shortcuts no longer act on keys held with Ctrl, Cmd or Alt,
+  so browser shortcuts such as Alt+← (back) work while the bar has focus.
 
 - The README now has a Known limitations section. It explains that an animated
   AVIF plays forwards smoothly but can be slow to play in reverse, in the

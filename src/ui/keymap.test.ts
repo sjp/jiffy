@@ -56,23 +56,58 @@ const cases: Array<[string, string]> = [
   ["Spacebar", "toggle"], // legacy key value for Space
   ["ArrowLeft", "step(-1)"],
   ["ArrowRight", "step(1)"],
+  [",", "step(-1)"],
+  [".", "step(1)"],
   ["Home", "seekToIndex(0)"],
   ["End", `seekToIndex(${FRAME_COUNT - 1})`],
 ];
 
 for (const [key, expected] of cases) {
   const { engine, calls } = makeEngine();
-  const handled = handleControlKey(key, engine);
+  const handled = handleControlKey({ key }, engine);
   assert.equal(handled, true, `"${key}" is reported handled`);
   assert.deepEqual(calls, [expected], `"${key}" maps to exactly ${expected}`);
 }
 
 // ---- unrelated keys are not handled and touch the engine not at all -------
-for (const key of ["a", "Enter", "Escape", "Tab", "ArrowUp", "ArrowDown"]) {
+for (const key of ["a", "Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "<", ">"]) {
   const { engine, calls } = makeEngine();
-  const handled = handleControlKey(key, engine);
+  const handled = handleControlKey({ key }, engine);
   assert.equal(handled, false, `"${key}" is not handled`);
   assert.deepEqual(calls, [], `"${key}" leaves the engine untouched`);
+}
+
+// ---- Ctrl, Cmd and Alt chords belong to the browser ------------------------
+// Cmd+[ / Alt+← go back a page, Ctrl+Space switches input method and so on: a
+// chord is never ours, whatever key it carries, and must not be preventDefaulted.
+for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
+  for (const [key] of cases) {
+    const { engine, calls } = makeEngine();
+    const handled = handleControlKey({ key, [modifier]: true }, engine);
+    assert.equal(handled, false, `${modifier} + "${key}" is not handled`);
+    assert.deepEqual(calls, [], `${modifier} + "${key}" leaves the engine untouched`);
+  }
+}
+
+// ---- AltGr is how some layouts type a key, not a chord ---------------------
+// Windows reports AltGr as Ctrl+Alt; `key` is still the character typed.
+{
+  const { engine, calls } = makeEngine();
+  const altGr = (k: string) => k === "AltGraph";
+  const handled = handleControlKey(
+    { key: ".", ctrlKey: true, altKey: true, getModifierState: altGr },
+    engine,
+  );
+  assert.equal(handled, true, "an AltGr-typed key is handled");
+  assert.deepEqual(calls, ["step(1)"]);
+}
+
+// ---- Shift alone doesn't stop a shortcut ------------------------------------
+{
+  const { engine, calls } = makeEngine();
+  const shifted = { key: "ArrowRight", shiftKey: true };
+  assert.equal(handleControlKey(shifted, engine), true, "Shift+ArrowRight is handled");
+  assert.deepEqual(calls, ["step(1)"], "Shift+ArrowRight still steps");
 }
 
 // ---- End reads the live frame count off the engine ------------------------
@@ -81,7 +116,7 @@ for (const key of ["a", "Enter", "Escape", "Tab", "ArrowUp", "ArrowDown"]) {
 {
   const { engine, calls } = makeEngine();
   engine.state.frameCount = 1234;
-  handleControlKey("End", engine);
+  handleControlKey({ key: "End" }, engine);
   assert.deepEqual(calls, ["seekToIndex(1233)"], "End uses the live frame count");
 }
 
