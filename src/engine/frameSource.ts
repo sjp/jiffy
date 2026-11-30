@@ -53,8 +53,8 @@ export type Dispose = typeof DISPOSE_NONE | typeof DISPOSE_BACKGROUND | typeof D
  * retain instead of a composited bitmap.
  *
  * - `indexed`: GIF. One byte per pixel into a 3-bytes-per-entry palette, which
- *   is a quarter of the RGBA patch gifuct-js would hand us and exactly what the
- *   LZW decode already produced.
+ *   is a quarter of an RGBA patch and exactly what the LZW decode already
+ *   produced.
  * - `blob`: WebP/APNG. The frame's own compressed sub-image, rewrapped as a
  *   standalone file the browser can decode natively — typically two orders of
  *   magnitude smaller than its pixels.

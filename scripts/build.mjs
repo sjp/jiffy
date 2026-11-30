@@ -176,7 +176,7 @@ const builds = [
     format: "iife",
     plugins: [...common.plugins, copyStaticPlugin],
   },
-  // The on-demand player: Preact, gifuct-js, the decoders, engine, overlay and
+  // The on-demand player: Preact, the decoders, engine, overlay and
   // controls UI. ESM because the content script reaches it via `import()`, and
   // listed in each manifest's `web_accessible_resources` so that URL loads.
   {

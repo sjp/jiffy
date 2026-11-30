@@ -1,6 +1,6 @@
 // The player bundle — everything heavy, loaded on demand.
 //
-// Preact, gifuct-js, the four decoders, the engine, the overlay and the controls
+// Preact, the four decoders, the engine, the overlay and the controls
 // UI all live behind this ESM entry point. The thin content script (./index) is
 // what actually gets injected into every page; it `import()`s this module from
 // `web_accessible_resources` the first time the user picks an image, so a tab

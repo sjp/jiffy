@@ -9,8 +9,6 @@
 
 import assert from "node:assert/strict";
 
-import { decompressFrame, parseGIF } from "gifuct-js";
-
 import { frameBytes, gifFile, lzwEncode, rng, subBlocks } from "../test/gifEncoder.ts";
 import { decodeGifImage, parseGif, type GifImage } from "./gif.ts";
 
@@ -403,45 +401,34 @@ const roundTrip = (frame: Parameters<typeof frameBytes>[0]) => {
 }
 
 // ---- the same pixels as the previous decoder -----------------------------
-// gifuct-js decoded GIFs before this module did. On well-formed streams and on
-// damaged ones alike — truncated, or with random bytes overwriting the LZW data
-// — both must produce the same indices and frame metadata.
+// gifuct-js decoded GIFs before this module did, and was checked against it
+// case for case on the corpus below: well-formed streams, and damaged ones —
+// random bytes overwriting the LZW data, or the file cut off inside it. Both
+// produced the same frame metadata and indices (save where gifuct ran out of
+// memory on a code that names itself). The digest of those results is pinned
+// here so a change to what this decoder outputs for any of them shows up.
 {
   const random = rng(10);
-  const sameAsGifuct = (bytes: Uint8Array, label: string) => {
-    const ours = parseGif(bytes);
-    const theirs = parseGIF(bytes);
-    const theirFrames = theirs.frames.filter((block) => "image" in block);
-    assert.equal(ours.images.length, theirFrames.length, `${label}: frame count`);
-    ours.images.forEach((image, i) => {
-      let rf;
-      try {
-        rf = decompressFrame(theirFrames[i]!, theirs.gct, false);
-      } catch {
-        // Some damage sends gifuct round a code that names itself until it
-        // runs out of memory; all that can be asked of ours is to finish.
-        decodeGifImage(bytes, image);
-        return;
+  // FNV-1a over every frame's metadata and pixels, across the whole corpus.
+  let digest = 0x811c9dc5;
+  const mix = (value: number) => {
+    digest = Math.imul(digest ^ (value & 0xff), 0x01000193) >>> 0;
+    digest = Math.imul(digest ^ ((value >>> 8) & 0xff), 0x01000193) >>> 0;
+  };
+  let frameCount = 0;
+  const record = (bytes: Uint8Array) => {
+    const gif = parseGif(bytes);
+    mix(gif.images.length);
+    for (const image of gif.images) {
+      frameCount++;
+      for (const field of [image.left, image.top, image.width, image.height, image.interlaced]) {
+        mix(Number(field));
       }
-      assert.deepEqual(
-        [image.left, image.top, image.width, image.height],
-        [rf.dims.left, rf.dims.top, rf.dims.width, rf.dims.height],
-        `${label}: frame ${i} dims`,
-      );
-      // gifuct substitutes 100 ms for a declared 0, which is what it normalises to.
-      assert.equal(image.delay === 0 ? 100 : image.delay, rf.delay, `${label}: frame ${i} delay`);
-      assert.equal(image.disposal, rf.disposalType, `${label}: frame ${i} disposal`);
-      assert.equal(
-        image.transparentIndex,
-        rf.transparentIndex,
-        `${label}: frame ${i} transparency`,
-      );
-      assert.deepEqual(
-        decodeGifImage(bytes, image),
-        Uint8Array.from(rf.pixels),
-        `${label}: frame ${i} pixels`,
-      );
-    });
+      for (const field of [image.delay, image.disposal, image.transparentIndex]) {
+        mix(field === undefined ? 0xffff : field);
+      }
+      for (const pixel of decodeGifImage(bytes, image)) mix(pixel);
+    }
   };
 
   for (let trial = 0; trial < 60; trial++) {
@@ -474,7 +461,7 @@ const roundTrip = (frame: Parameters<typeof frameBytes>[0]) => {
       globalTable: Array.from({ length: colors * 3 }, () => Math.floor(random() * 256)),
       frames,
     });
-    sameAsGifuct(bytes, `trial ${trial}`);
+    record(bytes);
 
     // Corrupt the last frame's LZW data — keeping the sub-block length bytes,
     // so the container still parses — or cut the file inside it.
@@ -485,10 +472,12 @@ const roundTrip = (frame: Parameters<typeof frameBytes>[0]) => {
         corrupt[i] = Math.floor(random() * 256);
       }
     }
-    sameAsGifuct(corrupt, `trial ${trial}, corrupted`);
+    record(corrupt);
     const cut = lastData + 1 + Math.floor(random() * (bytes.length - lastData - 2));
-    sameAsGifuct(bytes.subarray(0, cut), `trial ${trial}, cut at ${cut}`);
+    record(bytes.subarray(0, cut));
   }
+  assert.equal(frameCount, 384, "the corpus is the one that was checked");
+  assert.equal(digest.toString(16), "f544f933", "the corpus decodes as it did under gifuct-js");
 }
 
 console.log("gif.test: OK");

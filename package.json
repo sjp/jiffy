@@ -20,7 +20,6 @@
     "pack": "rm -f jiffy-firefox.zip jiffy-chrome.zip && (cd dist-firefox && zip -rX ../jiffy-firefox.zip .) && (cd dist-chrome && zip -rX ../jiffy-chrome.zip .)"
   },
   "dependencies": {
-    "gifuct-js": "^2.1.2",
     "preact": "^11.2.0"
   },
   "devDependencies": {

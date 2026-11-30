@@ -6,7 +6,7 @@
 // run this suite — it refuses a `.tsx` entry outright (ERR_UNKNOWN_FILE_EXTENSION).
 // So we bundle each test with esbuild first (same JSX settings as the app build),
 // then run the output with node. `packages: 'external'` keeps node_modules
-// (preact, jsdom, gifuct-js) as real runtime imports — only our own source
+// (preact, jsdom) as real runtime imports — only our own source
 // (incl. JSX) is transformed.
 //
 // Each file is an independent process, so they run concurrently. Their output is
@@ -53,7 +53,7 @@ await esbuild.build({
   outdir,
   outbase: srcDir,
   bundle: true,
-  packages: "external", // resolve preact/jsdom/gifuct-js from node_modules at runtime
+  packages: "external", // resolve preact/jsdom from node_modules at runtime
   platform: "node",
   format: "esm",
   sourcemap: "inline",
