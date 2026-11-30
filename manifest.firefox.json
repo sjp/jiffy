@@ -21,7 +21,7 @@
   "permissions": ["activeTab", "scripting", "clipboardWrite"],
   "web_accessible_resources": [
     {
-      "resources": ["player.js", "decode-worker.js"],
+      "resources": ["player.js", "chunk-*.js", "decode-worker.js"],
       "matches": ["http://*/*", "https://*/*", "file:///*"]
     }
   ],

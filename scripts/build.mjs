@@ -9,7 +9,8 @@
 //   1. the classic scripts (background, content, popup) and the decode worker
 //      as IIFEs;
 //   2. player.js as a real ES module, because the content script pulls it in
-//      with a dynamic `import()` of a web_accessible_resources URL (issue #09).
+//      with a dynamic `import()` of a web_accessible_resources URL. This pass
+//      also splits out the chunks the player loads on demand (see below).
 // esbuild's `format` is per-build, so this can't be one pass.
 //
 //   node scripts/build.mjs --firefox          one-off Firefox build  → dist-firefox/
@@ -176,13 +177,23 @@ const builds = [
     format: "iife",
     plugins: [...common.plugins, copyStaticPlugin],
   },
-  // The on-demand player: Preact, the decoders, engine, overlay and
-  // controls UI. ESM because the content script reaches it via `import()`, and
-  // listed in each manifest's `web_accessible_resources` so that URL loads.
+  // The on-demand player: Preact, the engine, overlay and controls UI. ESM
+  // because the content script reaches it via `import()`, and listed in each
+  // manifest's `web_accessible_resources` so that URL loads.
+  //
+  // Split, so the decoders the player only needs when a decode can't go to the
+  // worker (and AVIF's, which never does) are chunks it `import()`s on first
+  // use rather than code every pick parses. player.js imports its chunks by
+  // relative URL, so they resolve against player.js's own URL: the same origin
+  // the content script loaded it from (under `use_dynamic_url`, Chrome's
+  // per-session one). That is why the chunks sit in the same
+  // `web_accessible_resources` entry as player.js, matched by `chunk-*.js`.
   {
     ...common,
     entryPoints: { player: path.join(root, "src/content/player.ts") },
     format: "esm",
+    splitting: true,
+    chunkNames: "chunk-[hash]",
   },
 ];
 

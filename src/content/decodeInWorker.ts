@@ -14,6 +14,10 @@
 // milliseconds against a decode measured in seconds.
 //
 // Everything here falls back to decoding on this thread rather than failing.
+// The decoders for that are loaded only when it happens. The worker is the
+// normal path and carries its own copy of them, so the player bundle leaves them
+// out and `import()`s them on first use (see `decodeHere`). AVIF, which always
+// decodes here, loads its own decoder and nothing else.
 //
 // There are two ways to get the worker started, tried in that order and never by
 // sniffing the browser:
@@ -33,7 +37,6 @@
 // well (see `READY_TIMEOUT_MS`), which demotes to the next way of spawning one.
 
 import { isAnimatedAvif } from "../engine/avifBrand";
-import { decode } from "../engine/decode";
 import type {
   DecodeFailure,
   DecodeRequest,
@@ -241,6 +244,25 @@ function post(worker: Worker, bytes: ArrayBuffer, signal?: AbortSignal): Promise
   });
 }
 
+/**
+ * Decode on this thread, loading the decoders first. They are a chunk of their
+ * own (see scripts/build.mjs), so a page whose decodes all go to the worker
+ * never fetches or parses them.
+ */
+async function decodeHere(bytes: ArrayBuffer, signal?: AbortSignal): Promise<DecodeResult> {
+  const { decode } = await import("../engine/decode");
+  return decode(bytes, signal);
+}
+
+/**
+ * Decode an animated AVIF, which always happens on this thread. Its decoder is
+ * loaded on its own, so an AVIF doesn't pull in the GIF, WebP and APNG ones.
+ */
+async function decodeAvifHere(bytes: ArrayBuffer, signal?: AbortSignal): Promise<DecodeResult> {
+  const { decodeAvif } = await import("../engine/decodeAvif");
+  return decodeAvif(bytes, signal);
+}
+
 /** Decode `bytes` in a worker where that's possible, on this thread where it isn't. */
 export async function decodeInWorker(
   bytes: ArrayBuffer,
@@ -248,9 +270,10 @@ export async function decodeInWorker(
 ): Promise<DecodeResult> {
   // AVIF's frame source is a live ImageDecoder that can't cross the boundary,
   // and it has no big up-front compositing pass to move anyway.
-  if (mode === "none" || isAnimatedAvif(bytes)) return decode(bytes, signal);
+  if (isAnimatedAvif(bytes)) return decodeAvifHere(bytes, signal);
+  if (mode === "none") return decodeHere(bytes, signal);
   const worker = await spawn();
-  if (!worker) return decode(bytes, signal);
+  if (!worker) return decodeHere(bytes, signal);
   // Spawning can await (the blob path fetches the bundle), so a cancel that
   // landed while it was in flight has to be caught before the bytes go out.
   if (signal?.aborted) {
@@ -272,12 +295,12 @@ export async function decodeInWorker(
     } else {
       console.debug("[jiffy] decode worker failed; decoding on the main thread", err);
     }
-    return decode(bytes, signal);
+    return decodeHere(bytes, signal);
   }
   worker.terminate();
 
   if (!response.ok) {
-    if (response.failure.kind === "not-transferable") return decode(bytes, signal);
+    if (response.failure.kind === "not-transferable") return decodeHere(bytes, signal);
     throw fromFailure(response.failure);
   }
   // Cancelled while the reply was in flight: the frames arrived to no owner.

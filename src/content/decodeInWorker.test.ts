@@ -234,6 +234,26 @@ const white: [number, number, number, number] = [255, 255, 255, 255];
   );
 }
 
+// ---- an animated AVIF never goes to the worker -----------------------------
+// Its frame source is a live ImageDecoder that can't cross threads, so it is
+// decoded here, by its own decoder. Node has no ImageDecoder, so that decoder
+// refuses it the way Firefox for Android does, which is enough to show the
+// AVIF decoder ran and no worker was spawned.
+
+{
+  // A bare `ftyp` box with the animated-AVIF major brand, `avis`.
+  const avif = new Uint8Array(16);
+  avif.set([0, 0, 0, 16]);
+  avif.set(new TextEncoder().encode("ftypavis"), 4);
+  const before = FakeWorker.spawned.length;
+  await assert.rejects(
+    () => decodeInWorker(avif.buffer),
+    (err: unknown) => err instanceof UnsupportedFormatError && err.format === "Animated AVIF",
+    "an animated AVIF reaches the AVIF decoder on this thread",
+  );
+  assert.equal(FakeWorker.spawned.length, before, "no worker is spawned for an AVIF");
+}
+
 // ---- cancelling terminates the worker -------------------------------------
 
 {
