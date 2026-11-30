@@ -116,7 +116,7 @@ function fixtureHtml(crossOriginSrc) {
 </head>
 <body>
   <div class="spacer">same-origin below, cross-origin under it</div>
-  <img id="local" src="/cat.gif" alt="local">
+  <a id="local-link" href="/elsewhere"><img id="local" src="/cat.gif" alt="local"></a>
   <div class="spacer"></div>
   <img id="remote" src="${crossOriginSrc}" alt="remote">
   <div class="tail"></div>
@@ -255,8 +255,8 @@ function assertFrame(sample, frame, what) {
   assert.ok(isDark(dark) && isLight(light), `${what}: expected frame ${frame}, saw ${seen}`);
 }
 
-/** Arm pick mode in `tab` the way the popup does, then click `selector`. */
-async function pick(worker, page, pageUrl, selector) {
+/** Arm pick mode in the tab at `pageUrl` the way the popup does. */
+async function armPick(worker, pageUrl) {
   await worker.evaluate(async (url) => {
     const [tab] = await browser.tabs.query({ url });
     if (tab?.id == null) throw new Error(`no tab for ${url}`);
@@ -268,6 +268,11 @@ async function pick(worker, page, pageUrl, selector) {
     // reachable. Same swallow as popup.ts.
     await browser.tabs.sendMessage(tab.id, { type: "PICK_GIF" }).catch(() => {});
   }, pageUrl);
+}
+
+/** Arm pick mode, then click `selector`. */
+async function pick(worker, page, pageUrl, selector) {
+  await armPick(worker, pageUrl);
   await page.click(selector);
   // The overlay hides the <img> it takes over, with !important, and puts it back
   // on teardown — so this is both "a player is up" and a page-visible signal
@@ -446,6 +451,38 @@ try {
       document.querySelector("#remote").style.getPropertyValue("visibility") === "hidden",
   );
   check("both players are up at once", () => assert.equal(bothUp, true));
+
+  // ---- picking a playing image again turns it off -------------------------
+  // The overlay hides the <img> with `visibility: hidden`, and a real hit test
+  // skips hidden elements, so this is the one place the toggle-off path meets
+  // real layout. `page.click` refuses a hidden element, so the click goes to the
+  // image's centre by coordinates. The image sits inside a link: if the pick
+  // misses it, the click is let through and the page navigates away.
+  await armPick(worker, pageUrl);
+  const centre = await page.evaluate(() => {
+    const img = document.querySelector("#local");
+    img.scrollIntoView({ block: "center" });
+    const r = img.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  await page.mouse.click(centre.x, centre.y);
+  let toggledOff = true;
+  try {
+    await page.waitForFunction(
+      () => document.querySelector("#local")?.style.getPropertyValue("visibility") === "",
+      { timeout: READY_MS },
+    );
+  } catch {
+    toggledOff = false;
+  }
+  check("picking a playing image again turns it off", () => assert.equal(toggledOff, true));
+  check("the link around the toggled image was not followed", () =>
+    assert.equal(page.url(), pageUrl),
+  );
+  const remoteStillUp = await page.evaluate(
+    () => document.querySelector("#remote")?.style.getPropertyValue("visibility") === "hidden",
+  );
+  check("the other player stays up", () => assert.equal(remoteStillUp, true));
 
   check("the page logged no uncaught errors", () => assert.deepEqual(pageErrors, []));
 } finally {
