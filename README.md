@@ -180,6 +180,8 @@ or a local `file:` page you've allowed it on.
 - **Node.js** 26 — what CI, the devcontainer and `.nvmrc` all use, and the
   floor `package.json`'s `engines` declares
 - **npm** (included with Node)
+- **zip**, the command-line tool, for `npm run pack` only. Not every system or
+  container image has it; on Debian or Ubuntu it is `apt install zip`
 
 ### Setup
 
