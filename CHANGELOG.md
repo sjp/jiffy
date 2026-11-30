@@ -16,6 +16,10 @@ read on the release.
 
 ### Changed
 
+- The README now has a Known limitations section. It explains that an animated
+  AVIF plays forwards smoothly but can be slow to play in reverse, in the
+  backward half of ping-pong, or when stepping or scrubbing backwards, because
+  each frame there has to be rebuilt from the last full frame before it.
 - A player scrolled out of view stops drawing frames until it comes back, which
   saves CPU and battery on long pages with several players. Playback carries on
   in the meantime, so it is at the right point when it reappears.

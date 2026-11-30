@@ -12,6 +12,8 @@ player to any animated **GIF, WebP, APNG, or AVIF** on the web.
 Works in **Firefox** (142+) and **Chrome** (148+). Animated AVIF needs the
 browser's WebCodecs image decoder, which desktop Firefox has from 133 but
 Firefox for Android does not — Jiffy says so rather than failing quietly there.
+AVIF plays forwards smoothly, but reverse playback and stepping or scrubbing
+backwards can be slow; see [Known limitations](#known-limitations).
 
 </div>
 
@@ -97,6 +99,16 @@ Click the player bar (or Tab to it) to focus it, then:
 
 Shortcuts only affect the player bar you've focused — they won't disturb other
 GIFs on the page or get in the way when you're typing in a text box.
+
+## Known limitations
+
+- **Animated AVIF backwards is slow.** Most frames of an animated AVIF store
+  only what changed since the frames before them, so the browser can decode
+  one only by starting from the last full frame and working forwards. Playing
+  forwards is cheap, but going back a frame can mean decoding many again:
+  reverse playback, the backward half of ping-pong, stepping back (`←`) and
+  scrubbing backwards can stutter or crawl, worst on long clips. Jiffy keeps
+  the last few frames shown, so a short step back and forth stays quick.
 
 ## Permissions
 
