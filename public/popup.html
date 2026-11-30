@@ -66,6 +66,18 @@
         margin: 4px 0 0;
         font-size: 12px;
       }
+      /* A fingertip needs about 44px. Firefox for Android shows this page on a
+         touchscreen; with a mouse it keeps its compact size. The checkbox's
+         target is the whole label around it, so the label is what grows. */
+      @media (pointer: coarse) {
+        button,
+        .all-sites {
+          min-height: 44px;
+        }
+        .all-sites {
+          margin-top: 6px;
+        }
+      }
     </style>
   </head>
   <body>

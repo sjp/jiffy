@@ -37,6 +37,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   button no longer zoom the page, a finger that drifts while scrubbing no
   longer scrolls it, and a tapped button no longer stays highlighted. With a
   mouse the bar is unchanged.
+- On a touchscreen, the toolbar popup's **Choose an image** button and its
+  **Allow on all sites** checkbox row are 44px tall too.
 - The player bar's shortcuts no longer act on keys held with Ctrl, Cmd or Alt,
   so browser shortcuts such as Alt+← (back) work while the bar has focus.
 
