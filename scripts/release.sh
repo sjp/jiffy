@@ -11,8 +11,9 @@ fi
 # Strip optional leading 'v'
 CLEAN_VERSION="${VERSION#v}"
 
-# Validate: 1–4 dot-separated integers (matches build script regex)
-if ! [[ "$CLEAN_VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+# Validate: three dot-separated integers. The build script would take one to
+# four, but `npm version` below needs semver for package.json.
+if ! [[ "$CLEAN_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Invalid version: '$CLEAN_VERSION'. Expected format: 1.2.0"
   exit 1
 fi
@@ -65,19 +66,21 @@ if [[ -z "$(awk '/^## \[Unreleased\]/{f=1;next} f&&/^## /{exit} f' CHANGELOG.md 
   exit 1
 fi
 
+# Bump package.json, and package-lock.json's two copies of the version with it
+# so the next `npm install` doesn't leave the tree dirty. Only these: the
+# committed manifests deliberately keep a static placeholder version, because
+# scripts/build.mjs stamps the real one in as it writes dist-*/manifest.json,
+# taking it from the release tag (JIFFY_VERSION in CI) and falling back to
+# package.json for local builds. Rewriting them here as well would give the
+# version two homes and let them drift.
+npm version "$CLEAN_VERSION" --no-git-tag-version >/dev/null
+
 # Roll [Unreleased] into a dated section for this version and leave a fresh,
 # empty [Unreleased] above it for the next cycle.
 TODAY="$(date +%F)"
 perl -i -pe "s/^## \\[Unreleased\\]\$/## [Unreleased]\\n\\n## [$CLEAN_VERSION] \\xe2\\x80\\x94 $TODAY/" CHANGELOG.md
 
-# Bump package.json only. The committed manifests deliberately keep a static
-# placeholder version: scripts/build.mjs stamps the real one in as it writes
-# dist-*/manifest.json, taking it from the release tag (JIFFY_VERSION in CI) and
-# falling back to package.json for local builds. Rewriting them here as well
-# would give the version two homes and let them drift.
-perl -i -pe "s/\"version\": \"[^\"]*\"/\"version\": \"$CLEAN_VERSION\"/" package.json
-
-git add package.json CHANGELOG.md
+git add package.json package-lock.json CHANGELOG.md
 git commit -m "Release $CLEAN_VERSION"
 
 echo "Creating and pushing tag: $TAG"
