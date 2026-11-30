@@ -176,6 +176,31 @@ const FETCH_TIMEOUT_MS = 120_000; // 2 min — large images on slow links; the
  */
 const CHUNK_BYTES = 4 * 1024 * 1024;
 
+/**
+ * Redirects are followed by the browser, so a public URL that answers with a
+ * redirect to `http://192.168.1.1/…` passes the check made before the request.
+ * Re-check where the response actually came from, before reading any of it,
+ * and refuse (cancelling the body) if that is private.
+ *
+ * This only keeps the private host's bytes from being handed back. By the time
+ * it runs the request to that host has already been made, and only the final
+ * URL is checked, not any hop in between. The browser doesn't let the extension
+ * see each hop: `redirect: "manual"` gives an opaque response with no readable
+ * `Location`.
+ *
+ * An empty `response.url` (a response that wasn't fetched from the network)
+ * carries no redirect information, so it is judged as the requested URL, which
+ * has already passed.
+ */
+function assertFinalUrlReachable(response: Response, url: string, pageUrl: string | undefined) {
+  try {
+    assertReachableFromPage(new URL(response.url || url), pageUrl);
+  } catch (err) {
+    void response.body?.cancel().catch(() => {});
+    throw err;
+  }
+}
+
 export interface StreamFetchGifOptions {
   /** URL of the page that asked, for the private-network guard (`port.sender.url`). */
   pageUrl?: string;
@@ -220,6 +245,7 @@ export async function streamFetchGif(
     // `force-cache` reuses whatever the browser already downloaded for the page
     // instead of paying for the bytes a second time.
     const response = await fetch(url, { cache: "force-cache", signal: controller.signal });
+    assertFinalUrlReachable(response, url, pageUrl);
     if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
     assertImageContentType(response);
     assertDeclaredSize(response, maxBytes);

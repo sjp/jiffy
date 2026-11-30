@@ -68,6 +68,12 @@ const fakeResponse = (opts: {
   bytes?: Uint8Array;
   contentLength?: number;
   contentType?: string;
+  /** Where the response came from after redirects; a real one is never empty. */
+  url?: string;
+  /** Called if the consumer cancels the body. */
+  onCancel?: () => void;
+  /** Called if the consumer starts reading the body. */
+  onPull?: () => void;
 }) => {
   const {
     ok = true,
@@ -76,8 +82,13 @@ const fakeResponse = (opts: {
     bytes = new Uint8Array(),
     contentLength,
     contentType,
+    url = "",
+    onCancel,
+    onPull,
   } = opts;
+  let sent = false;
   return {
+    url,
     ok,
     status,
     statusText,
@@ -89,12 +100,24 @@ const fakeResponse = (opts: {
         return null;
       },
     },
-    body: new ReadableStream<Uint8Array>({
-      start(c) {
-        c.enqueue(bytes);
-        c.close();
+    // Pull-based, so `onPull` fires only once someone actually reads.
+    body: new ReadableStream<Uint8Array>(
+      {
+        pull(c) {
+          onPull?.();
+          if (sent) {
+            c.close();
+            return;
+          }
+          sent = true;
+          c.enqueue(bytes);
+        },
+        cancel() {
+          onCancel?.();
+        },
       },
-    }),
+      { highWaterMark: 0 },
+    ),
     arrayBuffer: async () =>
       bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
   };
@@ -228,6 +251,52 @@ const fromIntranet = await run("http://10.1.2.3/a.gif", { pageUrl: "http://10.1.
 assert.deepEqual(payload(fromIntranet), [4], "private page may fetch its own network");
 // …and a public host is fine from anywhere.
 assert.deepEqual(payload(await run("https://cdn.example.com/a.gif")), [4], "public host allowed");
+
+// ---- redirects: the final URL is checked before any of the body is read ---
+{
+  for (const target of [
+    "http://192.168.1.1/a.gif",
+    "http://localhost./a.gif",
+    "http://[::ffff:10.0.0.1]/a.gif",
+  ]) {
+    let cancelled = false;
+    let pulled = false;
+    stub(async () =>
+      fakeResponse({
+        url: target,
+        bytes: new Uint8Array([9]),
+        contentType: "image/gif",
+        onCancel: () => (cancelled = true),
+        onPull: () => (pulled = true),
+      }),
+    );
+    const events = await run("https://public.example/redirects.gif");
+    assert.match(errorOf(events), /Refusing to fetch/, `redirect to ${target} refused`);
+    assert.deepEqual(payload(events), [], `nothing from ${target} is forwarded`);
+    assert.equal(pulled, false, `the body from ${target} is never read`);
+    assert.equal(cancelled, true, `the body from ${target} is cancelled`);
+  }
+
+  // Refused even when the private host answers with an error, so its status
+  // line doesn't leak either.
+  stub(async () => fakeResponse({ url: "http://10.0.0.1/x", ok: false, status: 404 }));
+  assert.match(errorOf(await run("https://public.example/a.gif")), /Refusing to fetch/);
+
+  // A redirect between public hosts is fine.
+  stub(async () =>
+    fakeResponse({ url: "https://cdn2.example.com/a.gif", bytes: new Uint8Array([5]) }),
+  );
+  assert.deepEqual(payload(await run("https://cdn.example.com/a.gif")), [5], "public redirect ok");
+
+  // A private page may be redirected within its own network.
+  stub(async () => fakeResponse({ url: "http://10.0.0.9/a.gif", bytes: new Uint8Array([6]) }));
+  const local = await run("http://10.0.0.8/a.gif", { pageUrl: "http://10.0.0.2/" });
+  assert.deepEqual(payload(local), [6], "private page, private redirect target");
+
+  // An empty response.url carries no redirect, so the requested URL stands.
+  stub(async () => fakeResponse({ url: "", bytes: new Uint8Array([7]) }));
+  assert.deepEqual(payload(await run("https://cdn.example.com/a.gif")), [7], "empty url ok");
+}
 
 // ---- Content-Type: refuse what the server says isn't an image ------------
 stub(async () =>

@@ -99,6 +99,11 @@ read on the release.
   form `64:ff9b::…`) used to get past the check. Benchmarking (`198.18.0.0/15`),
   multicast, reserved and broadcast addresses, and IPv6 multicast, are refused
   as well now.
+- An image on a public site that redirects to your local network or this
+  computer is refused before any of it is read, so Jiffy no longer passes those
+  bytes back to the page. The request itself still reaches the private address,
+  since the browser follows the redirect before Jiffy can see where it leads,
+  and only the address it ends up at is checked, not any in between.
 
 ## [0.4.0] — 2026-09-27
 
