@@ -32,8 +32,8 @@
 // A worker that is constructed but silently never runs is treated as a no as
 // well (see `READY_TIMEOUT_MS`), which demotes to the next way of spawning one.
 
+import { isAnimatedAvif } from "../engine/avifBrand";
 import { decode } from "../engine/decode";
-import { isAnimatedAvif } from "../engine/decodeAvif";
 import type {
   DecodeFailure,
   DecodeRequest,

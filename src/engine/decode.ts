@@ -11,8 +11,9 @@
 // cost, and it's what the LZW decode produces anyway. Expanding it back to RGBA
 // happens per patch draw during playback (see frameSource's drawIndexed).
 
+import { isAnimatedAvif } from "./avifBrand";
 import { decodeApng, isAnimatedPng } from "./decodeApng";
-import { decodeAvif, isAnimatedAvif } from "./decodeAvif";
+import { decodeAvif } from "./decodeAvif";
 import { decodeWebP, isAnimatedWebP } from "./decodeWebP";
 import {
   createFrameSource,

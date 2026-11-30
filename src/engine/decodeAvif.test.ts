@@ -14,7 +14,8 @@ import { installFakeCanvas } from "../test/fakeCanvas.ts";
 installFakeCanvas();
 const g = globalThis as Record<string, unknown>;
 
-const { isAnimatedAvif, decodeAvif, canDecodeAvif } = await import("./decodeAvif.ts");
+const { isAnimatedAvif } = await import("./avifBrand.ts");
+const { decodeAvif, canDecodeAvif } = await import("./decodeAvif.ts");
 const { UnsupportedFormatError } = await import("./types.ts");
 
 // ---- ftyp byte-builder ----------------------------------------------------
