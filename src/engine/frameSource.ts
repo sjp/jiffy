@@ -17,10 +17,11 @@
 // "all-bitmap" behaviour is just this same code with `keyframeInterval: 1`
 // (which is how the pixel-equivalence test pins the two paths together).
 //
-// Cost of the trade: sequential playback costs one patch draw plus one
-// `createImageBitmap` per displayed frame, instead of zero. Seeks cost up to
-// `KEYFRAME_INTERVAL` patch draws. A small LRU keeps recently produced frames
-// so scrubbing back and forth over the same neighbourhood stays cheap.
+// Cost of the trade: sequential playback costs one patch draw per displayed
+// frame, instead of zero; the overlay then draws straight from the work canvas.
+// Seeks cost up to `KEYFRAME_INTERVAL` patch draws. A small LRU keeps frames
+// reached by a seek, so scrubbing back and forth over the same neighbourhood
+// stays cheap.
 //
 // The module is split along the seam between those two costs. `buildFrameSource`
 // is the one-off compositing pass — the expensive, blocking part — and returns
@@ -127,6 +128,15 @@ export interface FrameSource {
    * closed, the decode failed) without `borrow` being called.
    */
   withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R>;
+  /**
+   * `withBitmap` for a caller that only draws the frame: `paint` may be lent
+   * the source's work canvas rather than a bitmap of it, which spares a
+   * full-canvas copy and an allocation on every frame of normal playback. The
+   * same lending rules apply, and matter more: the canvas shows another frame
+   * as soon as the source renders one, so draw from it inside `paint` and keep
+   * nothing.
+   */
+  withImage<R>(index: number, paint: (image: ImageBitmap | OffscreenCanvas) => R): R | Promise<R>;
   /**
    * Surrender everything this source holds, leaving it closed and unusable.
    * How the finished frames cross a thread boundary: the worker decode path
@@ -493,14 +503,16 @@ export function createBitmapSource(
   height: number,
   bitmaps: ImageBitmap[],
 ): FrameSource {
+  const at = (index: number): ImageBitmap =>
+    bitmaps[Math.min(Math.max(Math.trunc(index), 0), bitmaps.length - 1)]!;
   return {
     width,
     height,
     frameCount: bitmaps.length,
-    withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R {
-      const i = Math.min(Math.max(Math.trunc(index), 0), bitmaps.length - 1);
-      return borrow(bitmaps[i]!);
-    },
+    withBitmap: <R>(index: number, borrow: (bitmap: ImageBitmap) => R): R => borrow(at(index)),
+    // Every frame is already a bitmap, so there's no cheaper thing to lend.
+    withImage: <R>(index: number, paint: (image: ImageBitmap | OffscreenCanvas) => R): R =>
+      paint(at(index)),
     close(): void {
       for (const bitmap of bitmaps) bitmap.close();
       bitmaps.length = 0;

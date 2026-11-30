@@ -19,6 +19,10 @@ read on the release.
 - A player scrolled out of view stops drawing frames until it comes back, which
   saves CPU and battery on long pages with several players. Playback carries on
   in the meantime, so it is at the right point when it reappears.
+- Playing an animation forwards draws each frame straight onto the player,
+  instead of first copying the whole frame into a new image and drawing that.
+  That is half the copying per frame, and no allocation, which matters most for
+  large animations.
 
 ### Fixed
 

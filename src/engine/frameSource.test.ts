@@ -167,6 +167,18 @@ for (const interval of [2, 4, 8, 16, 64]) {
       assertFrameMatches(await copyFrame(source, i), i, `interval ${interval} ${name}`);
     }
   }
+  // The overlay's way in, which may lend the work canvas itself: the same
+  // pixels, over the same patterns, on a source of its own so the cache and the
+  // canvas start from scratch.
+  const painted = await build(interval);
+  const copyImage = async (i: number) =>
+    painted.withImage(i, (image) => new FakeImageBitmap(image as unknown as FakeImageBitmap));
+  for (const [name, order] of orders) {
+    for (const i of order) {
+      assertFrameMatches(await copyImage(i), i, `interval ${interval} ${name} (withImage)`);
+    }
+  }
+  painted.close();
 
   // Out-of-range indices clamp rather than throwing or returning undefined.
   assertFrameMatches(await copyFrame(source, -5), 0, `interval ${interval} clamp-low`);

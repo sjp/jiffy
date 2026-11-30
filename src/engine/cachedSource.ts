@@ -33,8 +33,16 @@ export interface CachedSourceOptions {
 
 /**
  * A `FrameSource` that produces frames on demand through `produce`, keeping the
- * most recently used `cacheSize` of them. `withBitmap` answers synchronously for
- * a resident frame or a cache hit, and otherwise queues a render.
+ * most recently used `cacheSize` of them. `withBitmap` and `withImage` answer
+ * synchronously for a resident frame or a cache hit, and otherwise queue a
+ * render.
+ *
+ * `withImage` lends the work canvas itself once the frame is on it, so playing
+ * forwards costs the caller's one draw and nothing else. Snapshotting each frame
+ * into a bitmap as well would copy the whole canvas a second time and allocate
+ * on every frame, only to fill the cache with frames playback has already moved
+ * past. So a frame is cached only when it isn't the one after the previous
+ * request: a seek, a scrub or reverse play, where coming back to it is likely.
  */
 export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   const { width, height, frameCount, canvas, produce, resident, onClose } = opts;
@@ -43,6 +51,8 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
 
   const cache = new Map<number, ImageBitmap>(); // insertion-ordered → LRU
   let closed = false;
+  /** Index of the previous request, so a step forwards can be told from a seek. */
+  let previous = -2;
 
   const remember = (i: number, bitmap: ImageBitmap): void => {
     cache.set(i, bitmap);
@@ -58,29 +68,60 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   // without any locking.
   let queue: Promise<unknown> = Promise.resolve();
 
-  const render = <R>(i: number, borrow: (bitmap: ImageBitmap) => R): Promise<R> => {
+  /**
+   * Queue frame `i` to be produced and lent: the work canvas itself with
+   * `lendCanvas`, otherwise a bitmap of it. `keep` caches a bitmap of the
+   * frame, and has to be set when that bitmap is what's lent.
+   */
+  const render = <R>(
+    i: number,
+    borrow: (image: ImageBitmap | OffscreenCanvas) => R,
+    lendCanvas: boolean,
+    keep: boolean,
+  ): Promise<R> => {
     const result = queue.then(async () => {
       if (closed) throw new Error(closedMessage);
       // The queue may have produced it while we were waiting our turn.
-      let bitmap = cache.get(i);
-      if (!bitmap) {
-        await produce(i);
-        const fresh = await createImageBitmap(canvas);
-        if (closed) {
-          fresh.close();
-          throw new Error(closedMessage);
-        }
-        remember(i, fresh);
-        bitmap = fresh;
+      const hit = cache.get(i);
+      if (hit) return borrow(hit);
+      await produce(i);
+      if (closed) throw new Error(closedMessage);
+      if (!keep) return borrow(canvas);
+      const fresh = await createImageBitmap(canvas);
+      if (closed) {
+        fresh.close();
+        throw new Error(closedMessage);
       }
-      // Hand the bitmap over inside this step, before anything else can run: a
-      // later render resolving first could otherwise evict and close it in the
-      // gap before the caller got to draw.
-      return borrow(bitmap);
+      remember(i, fresh);
+      // Hand the frame over inside this step, before anything else can run: a
+      // later render resolving first could otherwise evict and close the
+      // bitmap, or draw another frame onto the canvas, in the gap before the
+      // caller got to draw.
+      return borrow(lendCanvas ? canvas : fresh);
     });
     // The queue must survive a rejection, or one failure stalls every later frame.
     queue = result.catch(() => {});
     return result;
+  };
+
+  /** Lend frame `index` from wherever it already is, or queue a render. */
+  const lend = <R>(
+    index: number,
+    borrow: (image: ImageBitmap | OffscreenCanvas) => R,
+    lendCanvas: boolean,
+  ): R | Promise<R> => {
+    const i = Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
+    const sequential = i === previous + 1;
+    previous = i;
+    const own = resident?.(i);
+    if (own) return borrow(own);
+    const hit = cache.get(i);
+    if (hit) {
+      cache.delete(i); // re-insert → most recently used
+      cache.set(i, hit);
+      return borrow(hit);
+    }
+    return render(i, borrow, lendCanvas, !lendCanvas || !sequential);
   };
 
   return {
@@ -88,16 +129,13 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
     height,
     frameCount,
     withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R> {
-      const i = Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
-      const own = resident?.(i);
-      if (own) return borrow(own);
-      const hit = cache.get(i);
-      if (hit) {
-        cache.delete(i); // re-insert → most recently used
-        cache.set(i, hit);
-        return borrow(hit);
-      }
-      return render(i, borrow);
+      return lend(index, borrow as (image: ImageBitmap | OffscreenCanvas) => R, false);
+    },
+    withImage<R>(
+      index: number,
+      paint: (image: ImageBitmap | OffscreenCanvas) => R,
+    ): R | Promise<R> {
+      return lend(index, paint, true);
     },
     close(): void {
       closed = true;

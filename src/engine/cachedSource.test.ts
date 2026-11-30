@@ -9,11 +9,32 @@
 
 import assert from "node:assert/strict";
 
-import { FakeOffscreenCanvas, asFakeBitmap, installFakeCanvas } from "../test/fakeCanvas.ts";
+import {
+  FakeImageBitmap,
+  FakeOffscreenCanvas,
+  asFakeBitmap,
+  installFakeCanvas,
+} from "../test/fakeCanvas.ts";
 
 installFakeCanvas();
 
 const { createCachedSource } = await import("./cachedSource.ts");
+
+/** Count `createImageBitmap` calls until `restore()`. */
+function countBitmaps(): { count: number; restore: () => void } {
+  const real = globalThis.createImageBitmap;
+  const counter = {
+    count: 0,
+    restore: () => {
+      globalThis.createImageBitmap = real;
+    },
+  };
+  globalThis.createImageBitmap = ((...args: Parameters<typeof real>) => {
+    counter.count++;
+    return real(...args);
+  }) as typeof real;
+  return counter;
+}
 
 /**
  * A 1x1 source whose frame `i` is filled with the value `i + 1`; producing a
@@ -122,4 +143,54 @@ const look = (bitmap: ImageBitmap): Seen => {
     "a closed source rejects",
   );
   assert.equal(called, 0, "and lends nothing");
+}
+
+// ---- playing forwards lends the work canvas and caches nothing --------------
+// `withImage` is how the overlay draws. A frame played forwards is drawn
+// straight from the work canvas, so taking a bitmap of it as well would only
+// copy the canvas again; a frame reached any other way is cached, so scrubbing
+// back to it is a hit.
+{
+  const canvas = new FakeOffscreenCanvas(1, 1);
+  const keyframe: ImageBitmap = new FakeImageBitmap(canvas);
+  const produced: number[] = [];
+  const source = createCachedSource({
+    width: 1,
+    height: 1,
+    frameCount: 8,
+    canvas: canvas as unknown as OffscreenCanvas,
+    produce: async (i) => {
+      produced.push(i);
+      canvas.data.fill(i + 1);
+    },
+    resident: (i) => (i === 0 ? keyframe : undefined),
+  });
+  const snapshots = countBitmaps();
+  const value = (image: ImageBitmap | OffscreenCanvas) => ({
+    canvas: image === (canvas as unknown),
+    value: (image as unknown as FakeOffscreenCanvas).data[0]!,
+  });
+
+  assert.deepEqual(source.withImage(0, value), { canvas: false, value: 0 }, "a resident frame");
+  for (const i of [1, 2, 3]) {
+    assert.deepEqual(
+      await source.withImage(i, value),
+      { canvas: true, value: i + 1 },
+      `frame ${i}, played forwards, is lent from the work canvas`,
+    );
+  }
+  assert.equal(snapshots.count, 0, "and no bitmap is taken of it");
+
+  // A seek back is produced and cached, and lent from the canvas all the same.
+  assert.deepEqual(await source.withImage(1, value), { canvas: true, value: 2 }, "a seek");
+  assert.equal(snapshots.count, 1, "a frame reached by a seek is cached");
+  assert.ok(!(source.withImage(1, value) instanceof Promise), "so asking again is a hit");
+  // Forwards from the seek is sequential again.
+  await source.withImage(2, value);
+  assert.equal(snapshots.count, 1, "and playing on from it caches nothing");
+  assert.deepEqual(produced, [1, 2, 3, 1, 2], "every miss was produced once");
+
+  snapshots.restore();
+  source.close();
+  await assert.rejects(async () => source.withImage(4, value), /closed/, "a closed source rejects");
 }

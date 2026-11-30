@@ -92,19 +92,19 @@ function deferredSource(residentIndexes: number[]): FrameSource & {
   settle: (index: number) => void;
 } {
   const pending = new Map<number, () => void>();
+  const lend = <R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R> => {
+    if (residentIndexes.includes(index))
+      return borrow({ resident: index } as unknown as ImageBitmap);
+    return new Promise<R>((resolve) => {
+      pending.set(index, () => resolve(borrow({ recomposited: index } as unknown as ImageBitmap)));
+    });
+  };
   return {
     width: 8,
     height: 4,
     frameCount: 10,
-    withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R> {
-      if (residentIndexes.includes(index))
-        return borrow({ resident: index } as unknown as ImageBitmap);
-      return new Promise<R>((resolve) => {
-        pending.set(index, () =>
-          resolve(borrow({ recomposited: index } as unknown as ImageBitmap)),
-        );
-      });
-    },
+    withBitmap: lend,
+    withImage: lend,
     close() {},
     settle(index: number) {
       pending.get(index)?.();
@@ -174,7 +174,7 @@ const rejecting = {
   width: 2,
   height: 2,
   frameCount: 1,
-  withBitmap: () => Promise.reject(new Error("frameSource: closed")),
+  withImage: () => Promise.reject(new Error("frameSource: closed")),
   close() {},
 } as unknown as FrameSource;
 const engine2 = fakeEngine();
@@ -243,11 +243,14 @@ overlay2.destroy();
   const farEngine = fakeEngine();
   const farSource = deferredSource([0, 1, 2, 3]);
   let requested = 0;
-  const withBitmap = farSource.withBitmap.bind(farSource);
-  farSource.withBitmap = ((index: number, borrow: (bitmap: ImageBitmap) => unknown) => {
+  const withImage = farSource.withImage.bind(farSource);
+  farSource.withImage = ((
+    index: number,
+    paint: (image: ImageBitmap | OffscreenCanvas) => unknown,
+  ) => {
     requested++;
-    return withBitmap(index, borrow);
-  }) as FrameSource["withBitmap"];
+    return withImage(index, paint);
+  }) as FrameSource["withImage"];
 
   drawn.length = 0;
   const overlay5 = createOverlay(far, farEngine, farSource);

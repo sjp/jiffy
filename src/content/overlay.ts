@@ -182,18 +182,22 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   let drawSeq = 0;
   let destroyed = false;
 
-  const blit = (bitmap: ImageBitmap): void => {
+  const blit = (image: ImageBitmap | OffscreenCanvas): void => {
     if (!ctx || destroyed) return;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0);
+    ctx.drawImage(image, 0, 0);
   };
 
-  /** Blit the frame at `index` (clear first so transparency shows through). */
+  /**
+   * Blit the frame at `index` (clear first so transparency shows through).
+   * Asked for as a drawable rather than a bitmap, so a frame played forwards is
+   * drawn straight from the source's work canvas: one copy, no allocation.
+   */
   const draw = (index: number): void => {
     if (!ctx || destroyed) return;
     const seq = ++drawSeq;
-    const painted = source.withBitmap(index, (bitmap) => {
-      if (seq === drawSeq) blit(bitmap);
+    const painted = source.withImage(index, (image) => {
+      if (seq === drawSeq) blit(image);
     });
     // A resident frame has already painted. One that's recomposited on demand
     // paints when it arrives; teardown and cancellation reject instead, and
