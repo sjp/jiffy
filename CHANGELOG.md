@@ -20,6 +20,9 @@ read on the release.
   AVIF plays forwards smoothly but can be slow to play in reverse, in the
   backward half of ping-pong, or when stepping or scrubbing backwards, because
   each frame there has to be rebuilt from the last full frame before it.
+- The README no longer says that Firefox for Android can't play animated AVIF.
+  MDN lists the WebCodecs image decoder it needs in Firefox 133 and later, on
+  Android as well as desktop, and Jiffy requires Firefox 142.
 - A player scrolled out of view stops drawing frames until it comes back, which
   saves CPU and battery on long pages with several players. Playback carries on
   in the meantime, so it is at the right point when it reappears.

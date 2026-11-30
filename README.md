@@ -9,10 +9,10 @@
 Jiffy adds a little video
 player to any animated **GIF, WebP, APNG, or AVIF** on the web.
 
-Works in **Firefox** (142+) and **Chrome** (148+). Animated AVIF needs the
-browser's WebCodecs image decoder, which desktop Firefox has from 133 but
-Firefox for Android does not — Jiffy says so rather than failing quietly there.
-AVIF plays forwards smoothly, but reverse playback and stepping or scrubbing
+Works in **Firefox** (142+) and **Chrome** (148+). Animated AVIF is decoded
+with the browser's WebCodecs image decoder, which both have had since well
+before those versions (Firefox 133, Chrome 94); in a browser without it, Jiffy
+says so rather than failing quietly. AVIF plays forwards smoothly, but reverse playback and stepping or scrubbing
 backwards can be slow; see [Known limitations](#known-limitations).
 
 </div>

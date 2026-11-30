@@ -68,8 +68,8 @@ assert.equal(isAnimatedAvif(ab(avisCompat)), true, "avis compatible brand");
 
 // ---- ImageDecoder unavailable → throws ------------------------------------
 
-// A browser with no ImageDecoder (Firefox for Android, desktop Firefox before
-// 133) can't play this file at all — a distinct outcome from a decode that
+// A browser with no ImageDecoder (one that ships without it or has it turned
+// off) can't play this file at all — a distinct outcome from a decode that
 // failed, so the toast can name the format instead of blaming the image.
 delete g.ImageDecoder;
 assert.equal(canDecodeAvif(), false, "no ImageDecoder → cannot decode");
