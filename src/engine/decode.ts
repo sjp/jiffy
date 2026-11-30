@@ -25,20 +25,13 @@ import {
   type StepShape,
 } from "./frameSource";
 import { decodeGifImage, parseGif, type GifColorTable, type GifImage } from "./gif";
-import { assertDecodeBudget, normalizeDelay, type DecodeResult, type Frame } from "./types";
-
-/**
- * Thrown when the bytes aren't an animated image we can control — none of the
- * format sniffers match (a static PNG/WebP/AVIF, a non-image error page, …). The
- * content script distinguishes this from genuine fetch/decode failures so it can
- * tell the user "Not an animated image" rather than a generic error.
- */
-export class NotAnimatedError extends Error {
-  constructor(message = "not an animated image") {
-    super(message);
-    this.name = "NotAnimatedError";
-  }
-}
+import {
+  assertDecodeBudget,
+  NotAnimatedError,
+  normalizeDelay,
+  type DecodeResult,
+  type Frame,
+} from "./types";
 
 /** True if the bytes start with a GIF signature ("GIF87a" / "GIF89a"). */
 function isGif(bytes: ArrayBuffer): boolean {

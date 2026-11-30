@@ -29,7 +29,8 @@ import {
 
 installFakeCanvas();
 
-const { decode, gifPeakBytes, NotAnimatedError } = await import("./decode.ts");
+const { decode, gifPeakBytes } = await import("./decode.ts");
+const { NotAnimatedError } = await import("./types.ts");
 const { DISPOSE_NONE, DISPOSE_PREVIOUS } = await import("./frameSource.ts");
 type StepShape = import("./frameSource.ts").StepShape;
 

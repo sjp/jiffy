@@ -98,6 +98,19 @@ export function formatBytes(bytes: number): string {
   return mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
+/**
+ * Thrown when the bytes aren't an animated image we can control — none of the
+ * format sniffers match (a static PNG/WebP/AVIF, a non-image error page, …). The
+ * content script distinguishes this from genuine fetch/decode failures so it can
+ * tell the user "Not an animated image" rather than a generic error.
+ */
+export class NotAnimatedError extends Error {
+  constructor(message = "not an animated image") {
+    super(message);
+    this.name = "NotAnimatedError";
+  }
+}
+
 /** Thrown when a decode's retained bytes would exceed MAX_DECODE_BYTES. */
 export class DecodeBudgetError extends Error {
   /** What the decode would have held, when the caller measured it. */

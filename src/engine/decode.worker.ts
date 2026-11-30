@@ -27,7 +27,7 @@
 // The client sniffs for it and never sends it here; the `not-transferable` reply
 // below is the backstop if that ever drifts.
 
-import { NotAnimatedError, decode } from "./decode";
+import { decode } from "./decode";
 import type {
   DecodeFailure,
   DecodeRequest,
@@ -35,7 +35,7 @@ import type {
   DecodeWorkerReady,
 } from "./decodeMessages";
 import { closeFrameSourceData, frameSourceTransferables } from "./frameSource";
-import { DecodeBudgetError, UnsupportedFormatError } from "./types";
+import { DecodeBudgetError, NotAnimatedError, UnsupportedFormatError } from "./types";
 
 /** The dedicated-worker global, typed (see types/worker.d.ts for the cast). */
 const ctx = self as unknown as DedicatedWorkerGlobalScope;

@@ -32,7 +32,7 @@
 // A worker that is constructed but silently never runs is treated as a no as
 // well (see `READY_TIMEOUT_MS`), which demotes to the next way of spawning one.
 
-import { NotAnimatedError, decode } from "../engine/decode";
+import { decode } from "../engine/decode";
 import { isAnimatedAvif } from "../engine/decodeAvif";
 import type {
   DecodeFailure,
@@ -41,7 +41,12 @@ import type {
   DecodeWorkerMessage,
 } from "../engine/decodeMessages";
 import { closeFrameSourceData, hydrateFrameSource } from "../engine/frameSource";
-import { DecodeBudgetError, UnsupportedFormatError, type DecodeResult } from "../engine/types";
+import {
+  DecodeBudgetError,
+  NotAnimatedError,
+  UnsupportedFormatError,
+  type DecodeResult,
+} from "../engine/types";
 
 /** Built output name of the worker bundle (see scripts/build.mjs + the manifests). */
 const WORKER_BUNDLE = "decode-worker.js";

@@ -87,8 +87,8 @@ let blobUrls = 0;
 URL.createObjectURL = () => `blob:test-page/${++blobUrls}`;
 
 const { buildFrameSource } = await import("../engine/frameSource.ts");
-const { NotAnimatedError } = await import("../engine/decode.ts");
-const { DecodeBudgetError, UnsupportedFormatError } = await import("../engine/types.ts");
+const { DecodeBudgetError, NotAnimatedError, UnsupportedFormatError } =
+  await import("../engine/types.ts");
 const { decodeInWorker } = await import("./decodeInWorker.ts");
 
 /** The last worker the client spawned. */

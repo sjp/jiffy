@@ -18,9 +18,13 @@
 // removals.
 // The observer is attached lazily — only while ≥1 player is live — so a page
 // where the user picked and then closed everything carries zero observers.
-import { NotAnimatedError } from "../engine/decode";
 import type { FrameSource } from "../engine/frameSource";
-import { DecodeBudgetError, formatBytes, UnsupportedFormatError } from "../engine/types";
+import {
+  DecodeBudgetError,
+  formatBytes,
+  NotAnimatedError,
+  UnsupportedFormatError,
+} from "../engine/types";
 import type { DecodeResult, Engine, Frame } from "../engine/types";
 import { createFrameExport } from "./exportFrame";
 import type { FrameExport } from "./exportFrame";
