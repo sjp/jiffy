@@ -30,6 +30,9 @@ read on the release.
 - Coming back to a tab that was in the background resumes playback where it
   left off. An image set to play a few times used to jump ahead and keep
   playing past its count, since the time away counted as a single pass.
+- In ping-pong mode, pressing play on the first or last frame bounces off it
+  and plays towards the other end. It used to jump to the opposite end and keep
+  going the way it was heading before the pause.
 
 ## [0.4.0] — 2026-09-27
 
