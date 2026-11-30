@@ -1,7 +1,7 @@
 // A real, hand-built 2-frame GIF, shared by the tests that need genuine bytes.
 //
 // 2×1, 2-colour (black/white). Frame 0 = [black, white], frame 1 = [white,
-// black]. Each frame's GCE delay is 10 centiseconds (gifuct normalises → 100ms).
+// black]. Each frame's GCE delay is 10 centiseconds (→ 100ms).
 // No NETSCAPE2.0 application extension, so it plays through once.
 // prettier-ignore
 export const GIF = new Uint8Array([

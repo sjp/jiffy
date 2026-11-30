@@ -6,10 +6,9 @@
 // ../test/fakeCanvas — enough of OffscreenCanvas / createImageBitmap / ImageData
 // to composite for real. That means this test covers both the *bookkeeping*
 // (frame count, monotonic cumulative-time array, duration, delay normalisation)
-// and
-// the actual pixels the frame source produces for a real GIF decoded by
-// gifuct-js. The disposal state machine itself is pinned against the
-// all-bitmap path in frameSource.test.ts.
+// and the actual pixels the frame source produces for a real GIF decoded by
+// ./gif. The disposal state machine itself is pinned against the all-bitmap
+// path in frameSource.test.ts.
 
 import assert from "node:assert/strict";
 
@@ -44,7 +43,7 @@ assert.equal(source.height, 1, "frame source height");
 // No NETSCAPE2.0 application extension → the GIF plays through once.
 assert.equal(repeat, 0, "GIF without a loop extension does not repeat");
 
-// gifuct normalises delay (10cs → 100ms), which is above the short-delay rule.
+// 10 cs is 100 ms, which is above the short-delay rule.
 assert.equal(frames[0]!.delay, 100, "frame 0 delay (ms)");
 assert.equal(frames[1]!.delay, 100, "frame 1 delay (ms)");
 
@@ -125,9 +124,8 @@ animexts.source.close();
 // ---- the palette covers every index a pixel byte can name ----------------
 // A GIF's colour table may be shorter than the indices its pixels name (a
 // malformed file, or a local table smaller than its own maximum). Padding the
-// flattened palette to the full 256 entries makes such a pixel opaque black —
-// what gifuct's own patch builder paints — with no bounds check in the
-// per-pixel expansion loop.
+// flattened palette to the full 256 entries makes such a pixel opaque black
+// with no bounds check in the per-pixel expansion loop.
 {
   const decoded = await decode(gifBytes());
   const patch = decoded.source.detach!().steps[0]!.patch;
@@ -162,8 +160,8 @@ for (const missing of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
 }
 
 // ---- a GIF whose frames declare 1 centisecond ----------------------------
-// gifuct hands 1 cs back as 10 ms; the browser plays it at 100 ms, so we must
-// too, or the overlay races 5× ahead of the <img> it replaced.
+// 1 cs is 10 ms; the browser plays it at 100 ms, so we must too, or the
+// overlay races 5× ahead of the <img> it replaced.
 const oneCentisecond = new Uint8Array(GIF);
 oneCentisecond[23] = 0x01; // GCE frame 0 delay byte: 10cs → 1cs
 oneCentisecond[46] = 0x01; // GCE frame 1 delay byte: 10cs → 1cs
@@ -178,8 +176,8 @@ fast.source.close();
 
 // ---- a GIF with no Graphic Control Extension -----------------------------
 // A GCE is optional: GIF87a has none, and GIF89a encoders omit it on frames
-// needing neither transparency nor a delay. gifuct then leaves `delay`,
-// `disposalType` and `transparentIndex` undefined, which used to make every
+// needing neither transparency nor a delay. The frame then has no `delay`,
+// `disposal` or `transparentIndex`, and a missing delay used to make every
 // cumulative time NaN — a mounted player stuck on the last frame.
 // prettier-ignore
 const NO_GCE_GIF = new Uint8Array([
@@ -327,7 +325,7 @@ const gifOf = (screen: number, count: number, w: number, h: number) => {
   return bytes.buffer.slice(0);
 };
 
-// 100 full-canvas 4000×4000 patches: 1.6 Gpx, ~12.8 GB of gifuct's LZW output.
+// 100 full-canvas 4000×4000 patches: 1.6 Gpx, ~1.6 GB of indexed pixels alone.
 await assert.rejects(
   () => decode(gifOf(4000, 100, 4000, 4000)),
   (err: unknown) => err instanceof DecodeBudgetError,
@@ -340,22 +338,18 @@ await assert.rejects(
 const patched = await decode(gifOf(1000, 200, 2, 1));
 assert.equal(patched.frames.length, 200, "small patches on a large canvas are not refused");
 
-// Frames are decompressed one at a time, so the transient is costed once, for
-// the largest frame, not for every frame at once. 300 full-canvas 1000×1000
-// frames retain ~0.3 GB of indexed pixels and keyframes; costing all of their
-// transients together put them at ~2.7 GB and refused a GIF that fits.
+// Each frame's LZW output is written straight into the buffer kept for it, so
+// the peak is what is retained, with no per-pixel transient on top. 300
+// full-canvas 1000×1000 frames retain ~0.4 GB of indexed pixels and keyframes;
+// costing a decompression transient for every frame at once put them at ~2.7 GB
+// and refused a GIF that fits.
 {
   const areas = Array.from({ length: 300 }, () => 1000 * 1000);
   const keyframes = Math.ceil(300 / 16);
   assert.equal(
     gifPeakBytes(1000, 1000, areas),
-    300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000 + 8 * 1000 * 1000,
-    "the peak is what is retained plus one frame's transient",
-  );
-  assert.equal(
-    gifPeakBytes(1000, 1000, [10, 1000 * 1000, 10]) - gifPeakBytes(1000, 1000, [10, 10, 10]),
-    (1000 * 1000 - 10) * (1 + 8),
-    "only the largest frame's transient counts",
+    300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000,
+    "the peak is what is retained",
   );
 }
 
