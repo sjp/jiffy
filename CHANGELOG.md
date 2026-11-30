@@ -25,6 +25,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - `?` on the player bar, or **Keyboard shortcuts** in the ⚙ menu, shows a
   panel listing the shortcuts; `Esc` or `?` closes it. The bar's buttons and
   menu rows also name their keys to screen readers.
+- Hovering the player bar's frame and time readout shows which format is
+  playing, with its frame count and length, such as `GIF · 48 frames · 4.2s`.
+  Screen readers read the same text with the readout.
 
 ### Changed
 

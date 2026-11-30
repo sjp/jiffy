@@ -6,7 +6,7 @@
 // synthetic event system), so events work across the boundary.
 import { render } from "preact";
 
-import type { Engine } from "../engine/types";
+import type { Engine, ImageFormat } from "../engine/types";
 import { Controls } from "../ui/Controls";
 import type { FrameActions } from "../ui/Controls";
 import type { FrameExport } from "./exportFrame";
@@ -48,12 +48,14 @@ function viewportSize(): { width: number; height: number } {
  * `frameExport` is what the menu's copy/save rows drive; the outcome is
  * reported here, next to the bar, because the export itself has no UI of its
  * own (a copy is invisible, and a download may or may not raise browser chrome).
+ * `format` names the container for the readout's tooltip.
  */
 export function mountControls(
   img: HTMLImageElement,
   engine: Engine,
   onClose: () => void,
   frameExport?: FrameExport,
+  format?: ImageFormat,
 ): () => void {
   // Open, unlike the overlay's: the bar holds no data the page can't already
   // read off the screen, and Preact wants ordinary DOM access to it.
@@ -251,6 +253,7 @@ export function mountControls(
       onNudge={nudge}
       onClose={onClose}
       frameActions={frameActions}
+      format={format}
     />,
     mountPoint,
   );

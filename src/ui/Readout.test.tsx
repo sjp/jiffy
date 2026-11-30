@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { render } from "preact";
 import { act } from "preact/test-utils";
 
-import { Readout } from "./Readout.tsx";
+import { describeAnimation, Readout } from "./Readout.tsx";
 
 const mount = () => {
   const el = document.createElement("div");
@@ -38,5 +38,45 @@ await act(() => render(<Readout index={0} frameCount={1} time={59_900} duration=
 assert.match(norm(d.textContent), /59\.9s \/ 1:00/, "sub-minute elapsed, m:ss total");
 const elapsed = d.querySelectorAll<HTMLElement>(".time .num")[0]!;
 assert.equal(elapsed.style.minWidth, "5ch", "reserves room for 59.9s");
+
+// The tooltip: format, frame count, and the total in the readout's own clock.
+assert.equal(describeAnimation("GIF", 48, 4200), "GIF · 48 frames · 4.2s");
+assert.equal(describeAnimation("APNG", 4, 500), "APNG · 4 frames · 0.5s");
+assert.equal(
+  describeAnimation("WebP", 12, 59_960),
+  "WebP · 12 frames · 1:00",
+  "m:ss as the readout",
+);
+assert.equal(describeAnimation("AVIF", 300, 125_000), "AVIF · 300 frames · 2:05");
+assert.equal(describeAnimation("GIF", 1, 100), "GIF · 1 frame · 0.1s", "one frame, singular");
+assert.equal(describeAnimation("GIF", 2, 0), "GIF · 2 frames", "no duration, no time");
+
+// On the readout: a hover title, and the same words as hidden text for
+// assistive tech. Without a format there is neither.
+const e = mount();
+await act(() =>
+  render(<Readout index={0} frameCount={48} time={0} duration={4200} format="GIF" />, e),
+);
+const readout = e.querySelector<HTMLElement>(".readout")!;
+assert.equal(readout.title, "GIF · 48 frames · 4.2s", "title tooltip");
+assert.equal(
+  norm(readout.querySelector(".visually-hidden")!.textContent),
+  "GIF · 48 frames · 4.2s",
+  "the same text for screen readers",
+);
+assert.equal(c.querySelector(".readout")!.hasAttribute("title"), false, "no format, no title");
+assert.equal(c.querySelector(".visually-hidden"), null, "no format, no hidden text");
+
+// Static per player: the clock advancing leaves the tooltip's nodes alone.
+const hidden = readout.querySelector(".visually-hidden")!;
+const observer = new MutationObserver(() => {});
+observer.observe(readout, { attributes: true, attributeFilter: ["title"] });
+observer.observe(hidden, { characterData: true, childList: true, subtree: true });
+await act(() =>
+  render(<Readout index={20} frameCount={48} time={2100} duration={4200} format="GIF" />, e),
+);
+assert.match(norm(readout.textContent), /21 \/ 48/, "the readout itself moved on");
+assert.deepEqual(observer.takeRecords(), [], "title and hidden text untouched by a tick");
+observer.disconnect();
 
 console.log("Readout.test: OK");

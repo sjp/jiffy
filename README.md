@@ -66,6 +66,7 @@ Prefer to build it yourself? See [Building from source](#building-from-source).
 | ▶ / ⏸ Play / Pause | Start or stop playback                     |
 | ◀ / ▶ Step         | Jump one frame back or forward (pauses)    |
 | Scrubber           | Click or drag to seek to any frame         |
+| Readout            | Frame and time; hover to see the format    |
 | Loop               | Repeat forever, or play through once       |
 | Speed              | Slow down or speed up playback             |
 | Direction          | Forward, reverse, or ping-pong (bounce)    |

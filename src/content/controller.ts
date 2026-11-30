@@ -25,7 +25,7 @@ import {
   NotAnimatedError,
   UnsupportedFormatError,
 } from "../engine/types";
-import type { DecodeResult, Engine, Frame } from "../engine/types";
+import type { DecodeResult, Engine, Frame, ImageFormat } from "../engine/types";
 import { createFrameExport } from "./exportFrame";
 import type { FrameExport } from "./exportFrame";
 import type { Overlay } from "./overlay";
@@ -66,6 +66,7 @@ export interface PipelineDeps {
     engine: Engine,
     onClose: () => void,
     frameExport: FrameExport,
+    format: ImageFormat,
   ) => () => void;
 }
 
@@ -148,7 +149,7 @@ export function createController(deps: PipelineDeps): Controller {
     try {
       const url = img.currentSrc || img.src;
       const bytes = await deps.fetchBytes(url, ac.signal);
-      const { frames, source, duration, repeat } = await deps.decode(bytes, ac.signal);
+      const { format, frames, source, duration, repeat } = await deps.decode(bytes, ac.signal);
 
       // Torn down mid-flight (reconcile / teardownAll), or superseded by a newer
       // pick of the same image: drop the frames silently.
@@ -182,12 +183,14 @@ export function createController(deps: PipelineDeps): Controller {
         undo.push(() => overlay.destroy());
         // The controls export frames straight out of the source that feeds the
         // overlay, so a saved frame is exactly the one on screen — and the
-        // image's URL is what names the file.
+        // image's URL is what names the file. The format is only for the
+        // readout's tooltip.
         const teardownControls = deps.mountControls(
           img,
           engine,
           () => teardown(img),
           createFrameExport(source, url),
+          format,
         );
         undo.push(teardownControls);
         const stopSourceWatch = watchSource(img, url);

@@ -23,10 +23,12 @@ let destroyed = 0;
 let unmounted = 0;
 let frameCount = 3;
 let closedSources = 0;
+let mountedFormat: unknown;
 
 const deps = {
   fetchBytes: async () => new ArrayBuffer(8),
   decode: async () => ({
+    format: "WebP",
     frames: Array.from({ length: frameCount }, (_, i) => ({
       time: 100 * (i + 1),
       delay: 100,
@@ -55,8 +57,9 @@ const deps = {
       destroy: () => destroyed++,
     };
   },
-  mountControls: () => {
+  mountControls: (...args: unknown[]) => {
     controls++;
+    mountedFormat = args[4];
     return () => unmounted++;
   },
 } as never;
@@ -68,6 +71,7 @@ const gif = imgWith("http://x/a.gif");
 await ctrl.processImage(gif);
 assert.equal(overlays, 1, "overlay created");
 assert.equal(controls, 1, "controls mounted");
+assert.equal(mountedFormat, "WebP", "the decoded format reaches the controls");
 assert.equal(ctrl.instances.size, 1, "instance registered");
 
 // ---- de-duplication --------------------------------------------------------

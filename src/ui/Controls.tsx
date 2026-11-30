@@ -9,7 +9,7 @@
 // small components instead of the whole bar, its menu rows and its icons.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
-import type { Engine, EngineState } from "../engine/types";
+import type { Engine, EngineState, ImageFormat } from "../engine/types";
 import {
   CloseIcon,
   CogIcon,
@@ -78,6 +78,11 @@ export interface ControlsProps {
    * — e.g. in component tests — means no export rows at all.
    */
   frameActions?: FrameActions;
+  /**
+   * The container being played, for the readout's tooltip. Omitted — e.g. in
+   * component tests — means no tooltip.
+   */
+  format?: ImageFormat;
 }
 
 // The gap between the bar and its menu, and the least it keeps from the
@@ -136,7 +141,13 @@ const sameBar = (a: BarState, b: BarState): boolean =>
  * The scrubber and the readout: the part of the bar that follows the clock, and
  * so the only part that re-renders every frame.
  */
-const Position = memo(function Position({ engine }: { engine: Engine }) {
+const Position = memo(function Position({
+  engine,
+  format,
+}: {
+  engine: Engine;
+  format: ImageFormat | undefined;
+}) {
   const { index, frameCount, currentTime, duration } = useEngineState(engine);
 
   // Stable across frames, so the memoised Scrubber isn't handed new callbacks
@@ -166,7 +177,13 @@ const Position = memo(function Position({ engine }: { engine: Engine }) {
         onScrubStart={scrub.start}
         onScrubEnd={scrub.end}
       />
-      <Readout index={index} frameCount={frameCount} time={currentTime} duration={duration} />
+      <Readout
+        index={index}
+        frameCount={frameCount}
+        time={currentTime}
+        duration={duration}
+        format={format}
+      />
     </>
   );
 });
@@ -179,6 +196,7 @@ export function Controls({
   onNudge,
   onClose,
   frameActions,
+  format,
 }: ControlsProps) {
   const { playing, frameCount } = useEngineSelector(engine, selectBar, sameBar);
 
@@ -422,7 +440,7 @@ export function Controls({
         <StepForwardIcon />
       </button>
 
-      <Position engine={engine} />
+      <Position engine={engine} format={format} />
 
       <div class="settings" ref={settingsRef}>
         <button

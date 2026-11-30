@@ -78,6 +78,11 @@ const SCROLL_Y = 150;
 /** Long enough for a cold player bundle + worker spawn on a loaded CI runner. */
 const READY_MS = 30_000;
 
+/** What the readout's tooltip says for each fixture: format, frames, duration. */
+const GIF_INFO = "GIF · 2 frames · 0.2s";
+const WEBP_INFO = "WebP · 2 frames · 0.2s";
+const APNG_INFO = "APNG · 2 frames · 0.2s";
+
 // ---------------------------------------------------------------- the fixture
 
 /**
@@ -395,6 +400,24 @@ function barHas(page, selector) {
   }, selector);
 }
 
+/**
+ * The first control bar's readout tooltip: its `title`, and the visually hidden
+ * copy of it that assistive tech reads. Null if there is no bar.
+ */
+function readoutInfo(page) {
+  return page.evaluate(() => {
+    const host = [...document.documentElement.children].find((el) =>
+      el.shadowRoot?.querySelector(".bar"),
+    );
+    const readout = host?.shadowRoot.querySelector(".readout");
+    if (!readout) return null;
+    return {
+      title: readout.getAttribute("title"),
+      hidden: readout.querySelector(".visually-hidden")?.textContent.trim() ?? null,
+    };
+  });
+}
+
 /** Wait for the image at `selector` to get its own visibility back; false if it never does. */
 async function waitRestored(page, selector) {
   try {
@@ -559,6 +582,11 @@ try {
 
   const frame0 = await sampleImage(page, "#local");
   check("the overlay draws frame 0 over the image", () => assertFrame(frame0, 0, "after the pick"));
+
+  const gifInfo = await readoutInfo(page);
+  check("the readout's tooltip names the GIF", () =>
+    assert.deepEqual(gifInfo, { title: GIF_INFO, hidden: GIF_INFO }),
+  );
 
   // ---- the decode really ran in a worker ----------------------------------
   // Chrome refuses a dedicated worker whose script is an extension URL, so the
@@ -794,11 +822,15 @@ try {
   const formatsPage = await browserInstance.newPage();
   const formatsSeen = watch(formatsPage);
   await formatsPage.goto(formatsUrl, { waitUntil: "load" });
-  for (const [format, selector] of [
-    ["WebP", "#webp"],
-    ["APNG", "#apng"],
+  for (const [format, selector, info] of [
+    ["WebP", "#webp", WEBP_INFO],
+    ["APNG", "#apng", APNG_INFO],
   ]) {
     await pick(worker, formatsPage, formatsUrl, selector);
+    const shownInfo = await readoutInfo(formatsPage);
+    check(`the readout's tooltip names the ${format}`, () =>
+      assert.deepEqual(shownInfo, { title: info, hidden: info }),
+    );
     const first = await sampleImage(formatsPage, selector);
     check(`an animated ${format} draws frame 0`, () =>
       assertFrame(first, 0, `after the ${format} pick`),

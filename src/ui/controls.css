@@ -128,6 +128,17 @@
   opacity: 0.8;
 }
 
+/* The readout's tooltip, for assistive tech: in the accessibility tree but
+   drawn nowhere and taking no room. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Confirmation of a setting changed from the keyboard ("Speed: 2×"), shown
    above the bar's left end for a moment. Out of the flex flow so the bar
    doesn't shift when it comes and goes. */
