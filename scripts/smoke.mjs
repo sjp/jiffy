@@ -65,6 +65,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist-chrome");
 const cache = path.join(root, "node_modules/.cache");
 const extDir = path.join(cache, "jiffy-smoke-ext");
+const fixtures = path.join(root, "src/test/fixtures");
 const browsersDir = path.join(cache, "jiffy-browsers");
 
 /** Rendered size of the fixture images. Tall enough that the control bar, which
@@ -152,17 +153,56 @@ img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
 `;
 
 /**
+ * The other formats, each the same two frames as the GIF, made by a real
+ * encoder (see src/test/fixtures/make.sh). Both decoders rebuild every frame
+ * as a file of its own and hand it to `createImageBitmap`, which only a browser
+ * can say it accepts.
+ */
+const FORMATS_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jiffy formats fixture</title>
+<style>
+  body { margin: 40px; background: #808080; }
+  img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; margin-bottom: 40px; }
+</style>
+</head>
+<body>
+  <img id="webp" src="/cat.webp" alt="WebP">
+  <img id="apng" src="/cat.png" alt="APNG">
+</body>
+</html>
+`;
+
+/**
  * Serve the fixture on 127.0.0.1 and the GIF on both loopback names. No CORS
  * header is sent, which is what makes the cross-origin image a real test of the
  * background fetch tier: the content script's own fetch is refused and the
  * bytes have to come back over the runtime port instead.
  */
 async function startServer() {
+  const images = {
+    "/cat.webp": ["image/webp", await readFile(path.join(fixtures, "img2webp-2x1.webp"))],
+    // Served as image/png, as APNGs usually are.
+    "/cat.png": ["image/png", await readFile(path.join(fixtures, "apngasm-2x1.png"))],
+  };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     if (url.pathname === "/cat.gif") {
       res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
       res.end(Buffer.from(GIF));
+      return;
+    }
+    const image = images[url.pathname];
+    if (image) {
+      res.writeHead(200, { "content-type": image[0], "cache-control": "no-store" });
+      res.end(image[1]);
+      return;
+    }
+    if (url.pathname === "/formats") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(FORMATS_HTML);
       return;
     }
     if (url.pathname === "/csp") {
@@ -332,6 +372,20 @@ function pressControl(page, label) {
     host.shadowRoot.querySelector(selector).click();
     return true;
   }, label);
+}
+
+/** Wait for the image at `selector` to get its own visibility back; false if it never does. */
+async function waitRestored(page, selector) {
+  try {
+    await page.waitForFunction(
+      (sel) => document.querySelector(sel)?.style.getPropertyValue("visibility") === "",
+      { timeout: READY_MS },
+      selector,
+    );
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Arm pick mode in the tab at `pageUrl` the way the popup does. */
@@ -578,15 +632,7 @@ try {
   // it should leave the page as it was before the first pick.
   const closed = await pressControl(page, "Close");
   check("the control bar has a close button", () => assert.equal(closed, true));
-  let closedRestored = true;
-  try {
-    await page.waitForFunction(
-      () => document.querySelector("#remote")?.style.getPropertyValue("visibility") === "",
-      { timeout: READY_MS },
-    );
-  } catch {
-    closedRestored = false;
-  }
+  const closedRestored = await waitRestored(page, "#remote");
   check("closing a player puts its image back", () => assert.equal(closedRestored, true));
   const afterClose = await jiffyHosts(page);
   check("closing a player removes its overlay and control bar", () =>
@@ -701,6 +747,42 @@ try {
   });
   check("the strict-CSP page logged no uncaught errors", () =>
     assert.deepEqual(cspSeen.pageErrors, []),
+  );
+
+  // ---- WebP and APNG ------------------------------------------------------
+  // One at a time, so the only control bar on the page is the one being driven.
+  const formatsUrl = `http://127.0.0.1:${port}/formats`;
+  const formatsPage = await browserInstance.newPage();
+  const formatsSeen = watch(formatsPage);
+  await formatsPage.goto(formatsUrl, { waitUntil: "load" });
+  for (const [format, selector] of [
+    ["WebP", "#webp"],
+    ["APNG", "#apng"],
+  ]) {
+    await pick(worker, formatsPage, formatsUrl, selector);
+    const first = await sampleImage(formatsPage, selector);
+    check(`an animated ${format} draws frame 0`, () =>
+      assertFrame(first, 0, `after the ${format} pick`),
+    );
+    const formatStepped = await pressControl(formatsPage, "Next frame");
+    const second = await sampleImage(formatsPage, selector);
+    check(`an animated ${format} steps to frame 1`, () => {
+      assert.equal(formatStepped, true, "no Next frame button");
+      assertFrame(second, 1, `after Next frame on the ${format}`);
+    });
+    const formatClosed = await pressControl(formatsPage, "Close");
+    const formatRestored = formatClosed && (await waitRestored(formatsPage, selector));
+    check(`the ${format} player closes`, () => assert.equal(formatRestored, true));
+  }
+  check("the WebP and APNG decodes ran in a worker", () => {
+    assert.ok(
+      formatsSeen.workerUrls.some((url) => url.startsWith("blob:")),
+      `no blob: worker was created (saw ${JSON.stringify(formatsSeen.workerUrls)})`,
+    );
+    assert.deepEqual(formatsSeen.mainThreadNotes, []);
+  });
+  check("the formats page logged no uncaught errors", () =>
+    assert.deepEqual(formatsSeen.pageErrors, []),
   );
 } finally {
   await browserInstance?.close();
