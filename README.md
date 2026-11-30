@@ -46,6 +46,8 @@ Prefer to build it yourself? See [Building from source](#building-from-source).
 
 > 💡 **On a standalone image page** — like when you open a `.gif` link directly —
 > just click the toolbar button and the controls appear instantly. No need to pick.
+> A still PNG, WebP or AVIF opened this way has nothing to play, so the click
+> reports "Not an animated image" instead.
 
 > 🔒 **Images in embedded frames** — a GIF inside an embed from another site (an
 > ad slot, a comment widget, an embedded post) is out of reach until you tick
