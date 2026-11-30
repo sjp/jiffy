@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 
 import {
   FakeImageBitmap,
+  FakeOffscreenCanvas,
   FakePixelBlob,
   asFakeBitmap,
   copyFrame,
@@ -395,6 +396,42 @@ assert.ok(
   captured.every((b) => b.closed),
   "a cancelled build closes the keyframes it had captured",
 );
+
+// ---- only an animation that reads pixels back asks for a CPU canvas --------
+// `willReadFrequently` makes every draw onto the work canvas a software one in
+// Chromium; it's worth that only when a DISPOSE_PREVIOUS snapshot reads it back.
+{
+  const contextOptions: unknown[] = [];
+  const proto = FakeOffscreenCanvas.prototype as unknown as {
+    getContext: (...args: unknown[]) => unknown;
+  };
+  const realGetContext = proto.getContext;
+  proto.getContext = function (this: unknown, ...args: unknown[]) {
+    contextOptions.push(args[1]);
+    return realGetContext.apply(this, args);
+  };
+  const readsFrequently = async (dispose: FrameStep["dispose"]): Promise<boolean> => {
+    contextOptions.length = 0;
+    const one = await createFrameSource({
+      width: 1,
+      height: 1,
+      steps: [{ patch: null, x: 0, y: 0, width: 1, height: 1, clear: false, dispose }],
+    });
+    one.close();
+    // The build pass and the playback half each have a work canvas.
+    assert.equal(contextOptions.length, 2, "one context per work canvas");
+    return contextOptions.every(
+      (opts) => (opts as { willReadFrequently?: boolean }).willReadFrequently === true,
+    );
+  };
+  try {
+    assert.equal(await readsFrequently(DISPOSE_NONE), false, "no snapshot → default canvas");
+    assert.equal(await readsFrequently(DISPOSE_BACKGROUND), false, "nor for restore-to-background");
+    assert.equal(await readsFrequently(DISPOSE_PREVIOUS), true, "a snapshot → read-optimised");
+  } finally {
+    proto.getContext = realGetContext;
+  }
+}
 
 // ---- patchBytes / keyframeCount ------------------------------------------
 

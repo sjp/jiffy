@@ -262,7 +262,12 @@ interface Compositor {
 
 function createCompositor(width: number, height: number, steps: readonly FrameStep[]): Compositor {
   const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  // `willReadFrequently` keeps the canvas in CPU memory, which makes reading it
+  // back cheap but turns every draw onto it — each patch, each frame — into
+  // software rendering in Chromium. Only a DISPOSE_PREVIOUS snapshot reads
+  // pixels back, so an animation without one gets the default canvas.
+  const readsBack = steps.some((step) => step.dispose === DISPOSE_PREVIOUS);
+  const ctx = canvas.getContext("2d", { willReadFrequently: readsBack });
   if (!ctx) throw new Error("frameSource: failed to acquire 2D context");
 
   // Staging canvas for indexed patches: putImageData writes raw RGBA (clobbering
