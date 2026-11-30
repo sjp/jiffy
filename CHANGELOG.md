@@ -22,6 +22,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   rates the ⚙ menu's Speed offers, and `L` turns Loop on or off. The bar shows
   the new setting for a moment above its left end, and announces it to screen
   readers.
+- `?` on the player bar, or **Keyboard shortcuts** in the ⚙ menu, shows a
+  panel listing the shortcuts; `Esc` or `?` closes it. The bar's buttons and
+  menu rows also name their keys to screen readers.
 
 ### Changed
 

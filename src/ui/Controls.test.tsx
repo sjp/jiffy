@@ -132,6 +132,49 @@ assert.equal(engine.state.speed, 1, "a chord doesn't change speed");
 assert.equal(engine.state.loop, true, "…or loop");
 assert.equal(engine.state.index, 0, "…or step");
 
+// `?` opens the shortcuts help as a dialog that takes the focus; the
+// shortcuts still work while it's up, and `?` or Escape put the focus back on
+// the bar.
+const help = () => container.querySelector<HTMLElement>('[role="dialog"]');
+assert.equal(help(), null, "no help until asked for");
+const question = await press("?", { shiftKey: true });
+assert.equal(question.defaultPrevented, true, "? is consumed");
+assert.ok(help(), "? opens the help");
+assert.equal(help()!.getAttribute("aria-label"), "Keyboard shortcuts", "…a named dialog");
+assert.equal(document.activeElement, help(), "…which takes the focus");
+assert.match(help()!.textContent ?? "", /Loop on \/ off/, "…and lists the shortcuts");
+
+const fromHelp = new window.KeyboardEvent("keydown", { key: ".", bubbles: true });
+await act(() => {
+  help()!.dispatchEvent(fromHelp);
+});
+assert.equal(engine.state.index, 1, "shortcuts still work with the help focused");
+await act(() => engine.seekToIndex(0));
+
+await act(() => {
+  help()!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "?", bubbles: true }));
+});
+assert.equal(help(), null, "? again closes it");
+assert.equal(document.activeElement, bar, "…and the focus goes back to the bar");
+
+await press("?");
+await act(() => {
+  help()!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+});
+assert.equal(help(), null, "Escape closes it too");
+assert.equal(document.activeElement, bar, "…back to the bar");
+
+await press("?");
+await act(() => buttons()[0]!.focus());
+assert.equal(help(), null, "focus moving elsewhere dismisses it");
+assert.equal(document.activeElement, buttons()[0], "…without pulling the focus back");
+
+// The buttons advertise the keys that do what they do.
+assert.equal(prev!.getAttribute("aria-keyshortcuts"), "ArrowLeft ,");
+assert.equal(toggle!.getAttribute("aria-keyshortcuts"), "Space");
+assert.equal(next!.getAttribute("aria-keyshortcuts"), "ArrowRight .");
+assert.equal(bar.getAttribute("aria-keyshortcuts"), "?");
+
 // Leave a speed set from the keyboard, to check the menu shows it.
 await press("]");
 
@@ -226,7 +269,17 @@ const rowLabelled = (label: string) => buttons().find((b) => (b.textContent ?? "
 
 await act(() => cog.click());
 assert.equal(rowLabelled("Copy frame"), undefined, "no export rows without an exporter");
-await act(() => cog.click());
+assert.equal(
+  rowLabelled("Keyboard shortcuts")?.getAttribute("aria-keyshortcuts"),
+  "?",
+  "the menu offers the shortcuts help, and names its key",
+);
+await act(() => rowLabelled("Keyboard shortcuts")!.click());
+assert.equal(cog.getAttribute("aria-expanded"), "false", "picking it closes the menu");
+assert.ok(help(), "…and opens the help");
+await act(() => {
+  help()!.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+});
 
 const exported: Array<[string, number]> = [];
 const rerender = async (withExport: boolean): Promise<void> => {

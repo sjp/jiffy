@@ -99,11 +99,13 @@ Click the player bar (or Tab to it) to focus it, then:
 | `End`     | Jump to the last frame        |
 | `[` / `]` | Slower / faster               |
 | `L`       | Loop on / off                 |
+| `?`       | Show / hide this list         |
 
 Shortcuts only affect the player bar you've focused — they won't disturb other
 GIFs on the page or get in the way when you're typing in a text box. Keys held
 with Ctrl, Cmd or Alt are left to the browser, so shortcuts like Alt+← (back)
-still work while the bar has focus.
+still work while the bar has focus. The same list is on the bar itself: press
+`?`, or pick **Keyboard shortcuts** from the ⚙ menu.
 
 ## Known limitations
 

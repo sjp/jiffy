@@ -25,13 +25,29 @@ export interface KeyInput {
   getModifierState?: (key: string) => boolean;
 }
 
-/** The playback settings, for the keys that change one. */
-export interface SettingsKeys {
-  /** Current values, keyed by entry id. */
+/** What the bar lends the keys that don't drive the engine. */
+export interface BarKeys {
+  /** Current playback settings, keyed by entry id. */
   settings: Settings;
-  /** Commit a new value, as picking it in the menu does. */
+  /** Commit a new setting value, as picking it in the menu does. */
   change: (id: string, value: SettingValue) => void;
+  /** Show or hide the keyboard-shortcuts help. */
+  toggleHelp: () => void;
 }
+
+/**
+ * The shortcuts as the help panel lists them, one row per action. Kept next to
+ * the switch below so a new key gets its row in the same edit.
+ */
+export const SHORTCUTS: ReadonlyArray<{ keys: string[]; action: string }> = [
+  { keys: ["Space"], action: "Play / pause" },
+  { keys: ["←", "→"], action: "Previous / next frame" },
+  { keys: [",", "."], action: "Previous / next frame" },
+  { keys: ["Home", "End"], action: "First / last frame" },
+  { keys: ["[", "]"], action: "Slower / faster" },
+  { keys: ["L"], action: "Loop on / off" },
+  { keys: ["?"], action: "Show / hide this help" },
+];
 
 /**
  * Whether a Ctrl, Cmd or Alt chord is held, which belongs to the browser or the
@@ -53,7 +69,7 @@ function isChord(input: KeyInput): boolean {
  * `engine.step` pauses playback itself, so the arrow keys behave exactly like
  * the step buttons without pausing here first.
  */
-export function handleControlKey(input: KeyInput, engine: Engine, keys: SettingsKeys): boolean {
+export function handleControlKey(input: KeyInput, engine: Engine, keys: BarKeys): boolean {
   if (isChord(input)) return false;
   switch (input.key) {
     case " ":
@@ -84,6 +100,9 @@ export function handleControlKey(input: KeyInput, engine: Engine, keys: Settings
     case "L": // with Shift or Caps Lock
       // Exactly the menu's Loop toggle: on means forever, off means play once.
       keys.change("loop", keys.settings.loop !== true);
+      return true;
+    case "?":
+      keys.toggleHelp();
       return true;
     default:
       return false;

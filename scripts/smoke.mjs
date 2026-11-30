@@ -375,6 +375,26 @@ function pressControl(page, label) {
   }, label);
 }
 
+/** Focus the first control bar, so real key presses go to it. */
+function focusBar(page) {
+  return page.evaluate(() => {
+    const host = [...document.documentElement.children].find((el) =>
+      el.shadowRoot?.querySelector(".bar"),
+    );
+    host.shadowRoot.querySelector(".bar").focus();
+  });
+}
+
+/** Whether the first control bar has something matching `selector` in it. */
+function barHas(page, selector) {
+  return page.evaluate((sel) => {
+    const host = [...document.documentElement.children].find((el) =>
+      el.shadowRoot?.querySelector(".bar"),
+    );
+    return host?.shadowRoot.querySelector(sel) != null;
+  }, selector);
+}
+
 /** Wait for the image at `selector` to get its own visibility back; false if it never does. */
 async function waitRestored(page, selector) {
   try {
@@ -563,6 +583,24 @@ try {
   check("stepping forward puts frame 1 on screen", () =>
     assertFrame(frame1, 1, "after Next frame"),
   );
+
+  // ---- the shortcuts answer real key presses --------------------------------
+  // jsdom's dispatched events say nothing about whether a real keypress reaches
+  // the bar inside its shadow root, or what Shift+/ arrives as.
+  await focusBar(page);
+  await page.keyboard.press(",");
+  const keyFrame0 = await sampleImage(page, "#local");
+  check("pressing , steps back to frame 0", () => assertFrame(keyFrame0, 0, "after ,"));
+  await page.keyboard.press(".");
+  const keyFrame1 = await sampleImage(page, "#local");
+  check("pressing . steps forward to frame 1", () => assertFrame(keyFrame1, 1, "after ."));
+
+  await page.keyboard.press("?");
+  const helpShown = await barHas(page, '[role="dialog"][aria-label="Keyboard shortcuts"]');
+  check("pressing ? opens the shortcuts help", () => assert.equal(helpShown, true));
+  await page.keyboard.press("Escape");
+  const helpGone = !(await barHas(page, '[role="dialog"]'));
+  check("Escape closes the shortcuts help", () => assert.equal(helpGone, true));
 
   // ---- pick the cross-origin image ----------------------------------------
   // A second pick on the same page: the frame re-arms, a second player mounts

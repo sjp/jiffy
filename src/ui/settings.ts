@@ -44,6 +44,8 @@ export interface SettingsEntry {
    * loop derived from the image's own loop setting). Falls back to `default`.
    */
   deriveDefault?: (engine: Engine) => SettingValue;
+  /** The bar's keyboard shortcut for this setting, for `aria-keyshortcuts`. */
+  shortcuts?: string;
 }
 
 /** Current values, keyed by entry id. */
@@ -62,6 +64,7 @@ export const SETTINGS_CONFIG: SettingsEntry[] = [
     // times" shows Loop on and stops after the third, and turning the toggle off
     // and back on trades the declared count for forever.
     deriveDefault: (engine) => engine.state.loop,
+    shortcuts: "L",
   },
   {
     id: "reverse",
@@ -82,6 +85,7 @@ export const SETTINGS_CONFIG: SettingsEntry[] = [
     label: "Speed",
     kind: "options",
     default: 1,
+    shortcuts: "[ ]",
     options: [
       { value: 0.25, label: "0.25×" },
       { value: 0.5, label: "0.5×" },

@@ -9,14 +9,14 @@
 import assert from "node:assert/strict";
 
 import type { Engine, EngineState } from "../engine/types.ts";
-import { handleControlKey, type SettingsKeys } from "./keymap.ts";
+import { handleControlKey, SHORTCUTS, type BarKeys } from "./keymap.ts";
 import type { Settings } from "./settings.ts";
 
 // ---- recording fake engine ------------------------------------------------
 // Records every call so we can assert the exact mapping. `frameCount` is fixed
 // so we can check that End seeks to the last frame.
 const FRAME_COUNT = 3;
-// Settings changes are recorded into the same list, as `change(id, value)`, so
+// Settings changes and the help toggle are recorded into the same list, as `change(id, value)`, so
 // one assertion says both what was called and that nothing else was.
 function makeEngine(settings: Settings = { loop: true, speed: 1 }) {
   const calls: string[] = [];
@@ -50,14 +50,15 @@ function makeEngine(settings: Settings = { loop: true, speed: 1 }) {
     setPingPong: (on: boolean) => void calls.push(`setPingPong(${on})`),
     subscribe: () => () => {},
   };
-  const keys: SettingsKeys = {
+  const keys: BarKeys = {
     settings,
     change: (id, value) => void calls.push(`change(${id}, ${String(value)})`),
+    toggleHelp: () => void calls.push("toggleHelp"),
   };
   return { engine, keys, calls };
 }
 
-// ---- each handled key maps to exactly one engine call ---------------------
+// ---- each handled key maps to exactly one call ----------------------------
 const cases: Array<[string, string]> = [
   [" ", "toggle"],
   ["Spacebar", "toggle"], // legacy key value for Space
@@ -67,6 +68,11 @@ const cases: Array<[string, string]> = [
   [".", "step(1)"],
   ["Home", "seekToIndex(0)"],
   ["End", `seekToIndex(${FRAME_COUNT - 1})`],
+  ["[", "change(speed, 0.5)"],
+  ["]", "change(speed, 1.5)"],
+  ["l", "change(loop, false)"],
+  ["L", "change(loop, false)"], // Shift or Caps Lock
+  ["?", "toggleHelp"], // Shift+/ on most layouts; Shift isn't a chord
 ];
 
 for (const [key, expected] of cases) {
@@ -153,6 +159,19 @@ for (const [speed, key, expected] of speedCases) {
   const { engine, keys, calls } = makeEngine({ loop: false, speed: 1 });
   handleControlKey({ key: "l" }, engine, keys);
   assert.deepEqual(calls, ["change(loop, true)"], "L turns a stopped loop back on");
+}
+
+// ---- every key the map handles is in the help, and the reverse -------------
+// The arrow glyphs and "Space" are how the help spells key values.
+{
+  const spelled: Record<string, string> = { "←": "ArrowLeft", "→": "ArrowRight", Space: " " };
+  const listed = SHORTCUTS.flatMap((s) => s.keys).map((k) => spelled[k] ?? k);
+  const handled = cases.map(([key]) => key).filter((k) => k !== "Spacebar" && k !== "l");
+  assert.deepEqual(
+    listed.toSorted(),
+    handled.toSorted(),
+    "the help lists exactly the handled keys",
+  );
 }
 
 console.log("keymap.test: OK");

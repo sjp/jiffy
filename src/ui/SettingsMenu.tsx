@@ -34,6 +34,8 @@ export interface MenuAction {
   label: string;
   /** Optional leading glyph, shown in the same slot as an option's checkmark. */
   icon?: VNode;
+  /** Its keyboard shortcut outside the menu, for `aria-keyshortcuts`. */
+  shortcuts?: string;
   /** Perform the action. */
   run: () => void;
 }
@@ -208,6 +210,7 @@ export function SettingsMenu({
             class="menu-row"
             role="menuitemcheckbox"
             aria-checked={settings[e.id] === true}
+            aria-keyshortcuts={e.shortcuts}
             tabIndex={roving(i)}
             onClick={() => onChange(e.id, settings[e.id] !== true)}
           >
@@ -221,6 +224,7 @@ export function SettingsMenu({
             class="menu-row"
             role="menuitem"
             aria-haspopup="menu"
+            aria-keyshortcuts={e.shortcuts}
             tabIndex={roving(i)}
             data-entry={e.id} // what ArrowRight opens
             onClick={() => openPanel(e.id, i)}
@@ -241,6 +245,7 @@ export function SettingsMenu({
           class="menu-row"
           role="menuitem"
           tabIndex={roving(config.length + i)}
+          aria-keyshortcuts={action.shortcuts}
           onClick={() => action.run()}
         >
           <span class="menu-check">{action.icon}</span>

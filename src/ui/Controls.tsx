@@ -35,6 +35,7 @@ import {
 import type { Settings, SettingValue } from "./settings";
 import type { MenuAction } from "./SettingsMenu";
 import { SettingsMenu } from "./SettingsMenu";
+import { ShortcutsHelp } from "./ShortcutsHelp";
 import { useEngineSelector, useEngineState } from "./useEngineState";
 
 /**
@@ -211,6 +212,15 @@ export function Controls({
     cogRef.current?.focus();
   };
 
+  // The keyboard-shortcuts panel. Closed from the keyboard (Escape, `?`), the
+  // focus it took goes back to the bar, where the shortcuts work.
+  const [helpOpen, setHelpOpen] = useState(false);
+  const barRef = useRef<HTMLDivElement>(null);
+  const closeHelp = (): void => {
+    setHelpOpen(false);
+    barRef.current?.focus();
+  };
+
   // Keyboard equivalent of dragging the grip: arrows nudge (Shift for a single
   // pixel), Enter/Space snaps back to the default spot the way a double-click
   // does. Handled on the grip itself and stopped there, so the arrows don't also
@@ -237,22 +247,33 @@ export function Controls({
     action(engine.state.index);
     closeMenu();
   };
-  const menuActions: MenuAction[] = frameActions
-    ? [
-        {
-          id: "copy-frame",
-          label: "Copy frame",
-          icon: <CopyIcon />,
-          run: runAction(frameActions.copy),
-        },
-        {
-          id: "save-frame",
-          label: "Save frame…",
-          icon: <DownloadIcon />,
-          run: runAction(frameActions.save),
-        },
-      ]
-    : [];
+  const menuActions: MenuAction[] = [
+    ...(frameActions
+      ? [
+          {
+            id: "copy-frame",
+            label: "Copy frame",
+            icon: <CopyIcon />,
+            run: runAction(frameActions.copy),
+          },
+          {
+            id: "save-frame",
+            label: "Save frame…",
+            icon: <DownloadIcon />,
+            run: runAction(frameActions.save),
+          },
+        ]
+      : []),
+    {
+      id: "shortcuts",
+      label: "Keyboard shortcuts",
+      shortcuts: "?",
+      run: () => {
+        setMenuOpen(false);
+        setHelpOpen(true);
+      },
+    },
+  ];
 
   return (
     // Focus-scoped keyboard shortcuts: the bar is focusable so
@@ -265,7 +286,9 @@ export function Controls({
       // there may be two of these on a page, so say which one this is.
       role="group"
       aria-label="Jiffy playback controls"
+      aria-keyshortcuts="?"
       tabIndex={0}
+      ref={barRef}
       onFocusOut={(event) => {
         // Tab out of the roving-tabindex menu (or a click that lands elsewhere)
         // leaves it open behind the focus. Close it, but don't pull focus back
@@ -287,9 +310,17 @@ export function Controls({
           }
           return;
         }
-        if (handleControlKey(event, engine, { settings, change: changeFromKey })) {
+        if (helpOpen && event.key === "Escape") {
+          closeHelp();
           event.preventDefault();
+          return;
         }
+        const keys = {
+          settings,
+          change: changeFromKey,
+          toggleHelp: () => (helpOpen ? closeHelp() : setHelpOpen(true)),
+        };
+        if (handleControlKey(event, engine, keys)) event.preventDefault();
       }}
     >
       {/* Always in the tree, so assistive tech is already watching it when the
@@ -323,6 +354,7 @@ export function Controls({
         type="button"
         class="icon"
         aria-label="Previous frame"
+        aria-keyshortcuts="ArrowLeft ,"
         disabled={!steppable}
         onClick={() => engine.step(-1)}
       >
@@ -334,6 +366,7 @@ export function Controls({
         class="icon"
         aria-label={playing ? "Pause" : "Play"}
         aria-pressed={playing}
+        aria-keyshortcuts="Space"
         disabled={!steppable}
         onClick={() => engine.toggle()}
       >
@@ -344,6 +377,7 @@ export function Controls({
         type="button"
         class="icon"
         aria-label="Next frame"
+        aria-keyshortcuts="ArrowRight ."
         disabled={!steppable}
         onClick={() => engine.step(1)}
       >
@@ -377,6 +411,8 @@ export function Controls({
           </div>
         )}
       </div>
+
+      {helpOpen && <ShortcutsHelp onDismiss={() => setHelpOpen(false)} />}
 
       {onClose && (
         <button type="button" class="icon" aria-label="Close" onClick={() => onClose()}>
