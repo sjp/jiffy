@@ -68,10 +68,17 @@ declare module "gifuct-js" {
 
   export interface ParsedGif {
     lsd: { width: number; height: number };
+    /** The global colour table, when the GIF has one. */
+    gct?: Array<[number, number, number]>;
     frames: GifBlock[];
     [key: string]: unknown;
   }
 
   export function parseGIF(data: ArrayBuffer | Uint8Array): ParsedGif;
+  export function decompressFrame(
+    frame: GifImageBlock,
+    gct: ParsedGif["gct"],
+    buildImagePatch: boolean,
+  ): ParsedFrame;
   export function decompressFrames(gif: ParsedGif, buildImagePatches: boolean): ParsedFrame[];
 }

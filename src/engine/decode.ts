@@ -11,7 +11,7 @@
 // cost, and it's what the LZW decode produced anyway. Expanding it back to RGBA
 // happens per patch draw during playback (see frameSource's drawIndexed).
 
-import { parseGIF, decompressFrames } from "gifuct-js";
+import { parseGIF, decompressFrame } from "gifuct-js";
 import type { ParsedFrame, ParsedGif } from "gifuct-js";
 
 import { decodeApng, isAnimatedPng } from "./decodeApng";
@@ -62,10 +62,10 @@ function isGif(bytes: ArrayBuffer): boolean {
 }
 
 /**
- * Bytes per pixel gifuct's LZW output costs while a decode is in flight. It
+ * Bytes per pixel gifuct's LZW output costs while one frame is in flight. It
  * decompresses into `new Array(pixelCount)` — a plain JS array of small
- * integers, ~8 bytes an element in V8 — which we convert to a Uint8Array per
- * frame, but only after the whole GIF has been decompressed.
+ * integers, ~8 bytes an element in V8 — which we convert to a Uint8Array before
+ * decompressing the next frame, so only the frame being decoded pays it.
  *
  * 8 is the pessimistic reading: V8 with pointer compression (every 64-bit
  * Chrome build under ~4 GB of heap) stores a SMI-only array at 4 bytes an
@@ -174,6 +174,21 @@ function readLoopCount(gif: ParsedGif): number {
 }
 
 /**
+ * Peak bytes decoding a `width`×`height` GIF whose frames patch `patchAreas`
+ * pixels each: everything retained, plus the one frame in flight's transient.
+ */
+export function gifPeakBytes(width: number, height: number, patchAreas: readonly number[]): number {
+  let patchPixels = 0;
+  let largestPatch = 0;
+  for (const area of patchAreas) {
+    patchPixels += area;
+    largestPatch = Math.max(largestPatch, area);
+  }
+  const retained = patchPixels + bitmapBytes(width, height) * keyframeCount(patchAreas.length);
+  return retained + largestPatch * DECOMPRESS_BYTES_PER_PIXEL;
+}
+
+/**
  * Decode GIF bytes into a frame timeline + a frame source, plus total duration.
  *
  * Time convention: `frames[i].time` is the cumulative ms at which frame `i`
@@ -194,31 +209,25 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
   const gif = parseGIF(bytes);
 
   const { width, height } = gif.lsd;
-  // Budget check BEFORE decompressing, because decompression is the peak. What
-  // we end up holding is small — one indexed byte per patch pixel plus a
-  // keyframe bitmap every KEYFRAME_INTERVAL — but gifuct expands every frame's
-  // pixels in one go into plain JS arrays first, and that transient dwarfs it,
-  // so the peak is what the budget has to guard.
+  // Budget check BEFORE decompressing. What we end up holding is one indexed
+  // byte per patch pixel plus a keyframe bitmap every KEYFRAME_INTERVAL. On top
+  // of that, the frame being decompressed briefly costs gifuct's plain JS array
+  // as well, but frames are decompressed one at a time and each array is
+  // dropped before the next, so only the largest single patch adds to the peak.
   //
-  // Both figures are the sum of the frames' *patch* areas, which `parseGIF`
-  // already knows: each image block carries its descriptor, so the exact area is
-  // free. Costing every block at the full logical screen instead (`gif.frames`
-  // holds the loop extension and comments too, so its length isn't even the
-  // frame count) over-estimates by orders of magnitude for the common GIF, which
-  // is small patches over a static background, and refused images that fit.
-  let patchPixels = 0;
-  let imageCount = 0;
+  // Every figure comes from the frames' *patch* areas, which `parseGIF` already
+  // knows: each image block carries its descriptor, so the exact area is free.
+  // Costing every block at the full logical screen instead (`gif.frames` holds
+  // the loop extension and comments too, so its length isn't even the frame
+  // count) over-estimates by orders of magnitude for the common GIF, which is
+  // small patches over a static background, and refused images that fit.
+  const areas: number[] = [];
   for (const block of gif.frames) {
     if (!("image" in block)) continue;
     const { width: w, height: h } = block.image.descriptor;
-    patchPixels += w * h;
-    imageCount++;
+    areas.push(w * h);
   }
-  const retained = patchPixels + bitmapBytes(width, height) * keyframeCount(imageCount);
-  assertDecodeBudget(Math.max(patchPixels * DECOMPRESS_BYTES_PER_PIXEL, retained));
-
-  // `false` → skip gifuct's RGBA patch expansion; we keep the indexed pixels.
-  const rawFrames = decompressFrames(gif, false);
+  assertDecodeBudget(gifPeakBytes(width, height, areas));
 
   const repeat = readLoopCount(gif);
 
@@ -226,7 +235,11 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
   const steps: FrameStep[] = [];
   const frames: Frame[] = [];
   let elapsed = 0;
-  for (const rf of rawFrames) {
+  for (const block of gif.frames) {
+    if (!("image" in block)) continue;
+    // `false` → skip gifuct's RGBA patch expansion; we keep the indexed pixels.
+    // One frame at a time, so its number[] is garbage before the next exists.
+    const rf = decompressFrame(block, gif.gct, false);
     steps.push(toStep(rf, palettes));
     // `delay` is absent on frames with no Graphic Control Extension (every
     // GIF87a frame, and GIF89a frames needing neither transparency nor a

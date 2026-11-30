@@ -28,7 +28,7 @@ import {
 
 installFakeCanvas();
 
-const { decode, NotAnimatedError } = await import("./decode.ts");
+const { decode, gifPeakBytes, NotAnimatedError } = await import("./decode.ts");
 
 // ---- assertions ----------------------------------------------------------
 
@@ -339,5 +339,24 @@ await assert.rejects(
 // 1.6 GB and refused it; the patches actually decompress to 400 bytes.
 const patched = await decode(gifOf(1000, 200, 2, 1));
 assert.equal(patched.frames.length, 200, "small patches on a large canvas are not refused");
+
+// Frames are decompressed one at a time, so the transient is costed once, for
+// the largest frame, not for every frame at once. 300 full-canvas 1000×1000
+// frames retain ~0.3 GB of indexed pixels and keyframes; costing all of their
+// transients together put them at ~2.7 GB and refused a GIF that fits.
+{
+  const areas = Array.from({ length: 300 }, () => 1000 * 1000);
+  const keyframes = Math.ceil(300 / 16);
+  assert.equal(
+    gifPeakBytes(1000, 1000, areas),
+    300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000 + 8 * 1000 * 1000,
+    "the peak is what is retained plus one frame's transient",
+  );
+  assert.equal(
+    gifPeakBytes(1000, 1000, [10, 1000 * 1000, 10]) - gifPeakBytes(1000, 1000, [10, 10, 10]),
+    (1000 * 1000 - 10) * (1 + 8),
+    "only the largest frame's transient counts",
+  );
+}
 
 console.log("decode.test: OK — %d frames, duration %dms", frames.length, duration);
