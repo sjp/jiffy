@@ -24,6 +24,9 @@
   border-radius: 8px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
   user-select: none;
+  /* No double-tap zoom: two quick taps on a step button are two frames, not a
+     zoom into the page. */
+  touch-action: manipulation;
 }
 
 .bar button {
@@ -40,8 +43,12 @@
   cursor: pointer;
 }
 
-.bar button:hover {
-  background: rgba(255, 255, 255, 0.14);
+/* Only where something can hover: a tap leaves a touchscreen's :hover stuck on
+   the button until the next tap lands somewhere else. */
+@media (hover: hover) {
+  .bar button:hover {
+    background: rgba(255, 255, 255, 0.14);
+  }
 }
 
 .bar button:focus-visible {
@@ -99,6 +106,9 @@
   margin: 0 2px;
   accent-color: #8b5cf6;
   cursor: pointer;
+  /* A finger that drifts while scrubbing would otherwise hand the gesture to
+     the page as a scroll, and the seek would stop under it. */
+  touch-action: none;
 }
 
 .readout {
@@ -270,6 +280,80 @@
 .menu-empty {
   padding: 8px 10px;
   opacity: 0.6;
+}
+
+/* Touch: a fingertip needs a target of about 44px, against the 28px a mouse
+   is happy with. `pointer: coarse` asks about the PRIMARY pointer, so this is
+   phones and tablets (Firefox for Android among them); `any-pointer` would also
+   catch every touchscreen laptop and grow the bar under its mouse. The icons
+   keep their size — only the boxes around them grow, and with no hover on
+   touch the bigger box draws nothing. */
+@media (pointer: coarse) {
+  .bar {
+    gap: 4px;
+    padding: 4px 6px;
+  }
+
+  .bar button,
+  .grip {
+    width: 44px;
+    height: 44px;
+  }
+
+  .grip {
+    margin-right: 0;
+  }
+
+  /* The track is drawn at its own height in the middle of the box, so a taller
+     input is a taller hit area, not a fatter track. */
+  .scrubber {
+    height: 44px;
+    margin: 0;
+  }
+
+  /* Restate the menu rows after `.bar button` above, which would otherwise
+     shrink them to 44px squares. */
+  .menu button {
+    width: 100%;
+    height: auto;
+    min-height: 44px;
+  }
+}
+
+/* A phone held upright has no room for all of that in one row (about 470px of
+   it on a 360px screen), so the bar wraps in two: the scrubber and the readout
+   across the top, where the scrubber gets the whole width to aim at, and the
+   buttons below, with ⚙ and ✕ at the right end as on the single row. The width
+   is the viewport's less the 8px inset the bar sits at, capped so a large
+   phone doesn't stretch it. */
+@media (pointer: coarse) and (max-width: 559px) {
+  .bar {
+    flex-wrap: wrap;
+    row-gap: 0;
+    width: min(100vw - 16px, 400px);
+  }
+
+  .scrubber {
+    order: -3;
+  }
+
+  .readout {
+    order: -2;
+  }
+
+  /* The line break between the two rows. */
+  .bar::before {
+    content: "";
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  /* Unpositioned, so the menu opens above the whole bar rather than over the
+     top row from the bottom one. Its right edge then lines up with the bar's. */
+  .settings {
+    position: static;
+    margin-left: auto;
+  }
 }
 
 /* Windows High Contrast (and any other forced-colours mode) drops our

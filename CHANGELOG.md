@@ -28,6 +28,15 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Changed
 
+- On a touchscreen phone or tablet, such as Firefox for Android, the player
+  bar's buttons, drag grip, scrubber and ⚙ menu rows are at least 44px tall
+  and wide, so a fingertip can hit them. The icons stay the same size. On a
+  narrow screen held upright the bar takes two rows, the scrubber and readout
+  above the buttons, so it fits on a 360px-wide phone instead of running off
+  the right edge; the ⚙ menu opens above the whole bar. Two quick taps on a
+  button no longer zoom the page, a finger that drifts while scrubbing no
+  longer scrolls it, and a tapped button no longer stays highlighted. With a
+  mouse the bar is unchanged.
 - The player bar's shortcuts no longer act on keys held with Ctrl, Cmd or Alt,
   so browser shortcuts such as Alt+← (back) work while the bar has focus.
 
