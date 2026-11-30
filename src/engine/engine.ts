@@ -48,6 +48,13 @@ export function createEngine(
   clock: EngineClock = defaultClock,
 ): Engine {
   const frameCount = frames.length;
+  // The most wall time a single tick may advance the clock. Browsers pause
+  // requestAnimationFrame in background tabs, so the first tick back can see a
+  // gap of minutes; advancing by all of it would race through many passes but
+  // spend only one repeat, and a long jank frame would skip several frames at
+  // once. Capping it lets playback resume where it left off instead. The cap
+  // never cuts into a normal tick: it is at least the longest frame delay.
+  const maxTickDelta = frames.reduce((max, f) => Math.max(max, f.delay), 250);
 
   let playing = false;
   let position = 0; // continuous clock, ms, in [0, duration)
@@ -111,7 +118,7 @@ export function createEngine(
   const tick = (): void => {
     if (!playing) return;
     const now = clock.now();
-    const delta = now - lastTick;
+    const delta = Math.min(now - lastTick, maxTickDelta);
     lastTick = now;
 
     position += delta * speed * dir;

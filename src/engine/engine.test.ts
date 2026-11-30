@@ -190,6 +190,40 @@ declaredOnce.play();
 runTickAt(200);
 assert.equal(declaredOnce.state.playing, false, "repeat 0 stops at the end");
 
+// ---- a long gap between ticks resumes instead of skipping ahead ------------
+// Background tabs pause rAF, so the first tick back can see a gap of many
+// durations. The engine caps how far one tick moves the clock (at least 250ms,
+// or the longest frame delay), so playback picks up where it left off and
+// spends at most one repeat, rather than landing somewhere arbitrary with the
+// repeats that the gap covered never counted.
+const resumed = createEngine(frames, 200, clock);
+resumed.setRepeat(2);
+t = 0;
+resumed.play();
+runTickAt(50);
+runTickAt(50 + 10 * 200); // ten whole durations pass in one tick
+assert.equal(resumed.state.playing, true, "still playing after the gap");
+assert.equal(resumed.state.repeat, 1, "the gap spends at most one repeat");
+assert.equal(resumed.state.currentTime, 100, "the clock moved by the cap, not the gap");
+resumed.pause();
+
+// The cap never cuts a normal tick short: a frame longer than 250ms still
+// advances by its full delay in one tick.
+const slowFrames = createEngine(
+  [
+    { time: 1000, delay: 1000 },
+    { time: 1100, delay: 100 },
+  ],
+  1100,
+  clock,
+);
+t = 0;
+slowFrames.play();
+runTickAt(1000);
+assert.equal(slowFrames.state.index, 1, "a 1s tick crosses a 1s frame");
+assert.equal(slowFrames.state.currentTime, 1000, "uncapped up to the longest delay");
+slowFrames.pause();
+
 // ---- speed scales how fast the clock advances ----------------------------
 // At 2× a 100ms wall-clock delta moves the position 200ms, so one tick jumps
 // straight across frame 0 into frame 1.
