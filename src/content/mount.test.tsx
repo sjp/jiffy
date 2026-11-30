@@ -131,6 +131,58 @@ const press = (el: Element, key: string, shiftKey = false): void => {
   img.remove();
 }
 
+// ---- on a phone, the whole grip stays on screen ---------------------------
+// A touch layout wraps the bar in two rows with a 44px grip on the lower one,
+// so the 24px strip alone could leave only part of the grip, or none of it, in
+// reach of a finger. And the edges are the layout viewport's: a mobile browser
+// widens innerWidth to take in a bar pushed past the right edge, which would
+// let every drag carry it further out.
+{
+  const { img, host, shadow, teardown } = mount();
+  img.getBoundingClientRect = () =>
+    ({ left: 0, top: 300, width: 360, height: 260, right: 360, bottom: 560 }) as DOMRect;
+  for (const [prop, value] of [
+    ["offsetWidth", 344],
+    ["offsetHeight", 96],
+  ] as const) {
+    Object.defineProperty(host, prop, { value, configurable: true });
+  }
+  // Only the grip's offsets within the bar matter, so the bar can sit at 0,0.
+  host.getBoundingClientRect = () => ({ left: 0, top: 0 }) as DOMRect;
+  const grip = shadow.querySelector(".grip")!;
+  grip.getBoundingClientRect = () =>
+    ({ left: 6, top: 48, right: 50, bottom: 92, width: 44, height: 44 }) as DOMRect;
+  // jsdom has no scrollingElement; stand one in with the phone's viewport.
+  Object.defineProperty(document, "scrollingElement", {
+    value: { clientWidth: 360, clientHeight: 740 },
+    configurable: true,
+  });
+
+  const at = (type: string, x: number, y: number): void => {
+    grip.dispatchEvent(
+      new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true }),
+    );
+  };
+  const drag = (dx: number, dy: number): void => {
+    at("pointerdown", 0, 0);
+    at("pointermove", dx, dy);
+    at("pointerup", dx, dy);
+  };
+  const left = () => Number.parseFloat(host.style.left);
+  const top = () => Number.parseFloat(host.style.top);
+
+  drag(5000, 0);
+  assert.equal(left(), 310, "a hard right drag keeps the grip's right edge on a 360px screen");
+  drag(0, -5000);
+  assert.equal(top(), -48, "dragging up stops with the grip's top at the top edge");
+  drag(0, 5000);
+  assert.equal(top(), 648, "and down with its bottom at the bottom edge");
+
+  delete (document as unknown as Record<string, unknown>).scrollingElement;
+  teardown();
+  img.remove();
+}
+
 // ---- an export says what happened, beside the bar -------------------------
 // A copy is invisible and a save may or may not raise browser chrome, so the
 // menu row's outcome is the only feedback there is. Both outcomes are reported;

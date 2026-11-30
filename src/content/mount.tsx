@@ -25,6 +25,23 @@ const MIN_VISIBLE_PX = 24;
 const EXPORT_TOAST_MS = 2000;
 
 /**
+ * The size of the layout viewport, which is what `position: absolute` in page
+ * coordinates is clamped against. Not `innerWidth`/`innerHeight`: a mobile
+ * browser widens those to take in content that overflows the page — which a
+ * bar pushed past the right edge is — so each drag would move the edge it is
+ * clamped to further out, and the bar off the screen. The scrolling element's
+ * client size is the viewport's in both standards and quirks mode; it is zero
+ * only with no layout at all (jsdom), where `inner*` is all there is.
+ */
+function viewportSize(): { width: number; height: number } {
+  const root = document.scrollingElement;
+  return {
+    width: root?.clientWidth || window.innerWidth,
+    height: root?.clientHeight || window.innerHeight,
+  };
+}
+
+/**
  * Mount the controls in a shadow root anchored to `img`. Returns a teardown
  * function that unmounts Preact, detaches listeners, and removes the host.
  *
@@ -62,10 +79,11 @@ export function mountControls(
 
   // Pin the bar to the bottom-left of the img box, in page coordinates, plus any
   // user drag offset so a moved bar tracks the image as the page scrolls. The
-  // final position is clamped so at least MIN_VISIBLE_PX of the bar stays within
-  // the viewport — a drag (or the image scrolling away) can't strand it off-screen
-  // with no way back. The bar's own size comes from offset* (the host
-  // is laid out by the time reposition first runs, after the Preact render).
+  // final position is clamped so at least MIN_VISIBLE_PX of the bar, and all of
+  // its grip, stays within the viewport — a drag (or the image scrolling away)
+  // can't strand it off-screen with no way back. The bar's own size comes from
+  // offset* (the host is laid out by the time reposition first runs, after the
+  // Preact render).
   const reposition = (): void => {
     const rect = img.getBoundingClientRect();
     const w = host.offsetWidth;
@@ -75,17 +93,30 @@ export function mountControls(
     // instead of relying on a CSS translate (which clamping would have to undo).
     const vpLeft = rect.left + 8 + userDx;
     const vpTop = rect.top + rect.height - 8 - h + userDy;
-    const marginX = Math.min(MIN_VISIBLE_PX, w);
-    const marginY = Math.min(MIN_VISIBLE_PX, h);
-    // The grip — the bar's only drag handle — sits at its LEFT edge, so the
-    // horizontal clamp must keep that left edge reachable. The old lower bound
-    // (marginX - w) let the left edge slide off-screen, leaving only the bar's
-    // right end visible and the grip stranded with no way to drag back. Bound the
-    // left edge to [0, innerWidth - marginX] instead: a hard left drag stops with
-    // the grip at the viewport edge; a right drag still leaves the grip-side
-    // marginX visible.
-    const clampedLeft = Math.min(Math.max(vpLeft, 0), window.innerWidth - marginX);
-    const clampedTop = Math.min(Math.max(vpTop, marginY - h), window.innerHeight - marginY);
+    const { width: vw, height: vh } = viewportSize();
+    // The grip — the bar's only drag handle — has to stay whole, not just
+    // touched by the visible strip: a finger needs all of it. Where it sits in
+    // the bar depends on the layout (a phone puts it on a second row), so it is
+    // measured, as offsets from the bar's top-left. With no layout to measure
+    // (jsdom) it has no size, and MIN_VISIBLE_PX alone decides.
+    const bar = host.getBoundingClientRect();
+    const box = shadow.querySelector(".grip")?.getBoundingClientRect();
+    const grip =
+      box && box.width > 0
+        ? { top: box.top - bar.top, right: box.right - bar.left, bottom: box.bottom - bar.top }
+        : { top: h, right: 0, bottom: 0 };
+    const keepX = Math.max(Math.min(MIN_VISIBLE_PX, w), grip.right);
+    const keepY = Math.min(MIN_VISIBLE_PX, h);
+    // The grip sits at the bar's LEFT end, so the horizontal clamp keeps that
+    // end reachable: the left edge is bounded to [0, vw - keepX], so a hard left
+    // drag stops with the grip at the viewport edge and a right drag still
+    // leaves the grip side on screen. Vertically, at least keepY of the bar and
+    // the whole of the grip stay in view at either edge.
+    const clampedLeft = Math.min(Math.max(vpLeft, 0), vw - keepX);
+    const clampedTop = Math.min(
+      Math.max(vpTop, keepY - h, -grip.top),
+      vh - Math.max(keepY, grip.bottom),
+    );
     placedLeft = clampedLeft;
     placedTop = clampedTop;
     place(clampedLeft + window.scrollX, clampedTop + window.scrollY);

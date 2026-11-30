@@ -82,6 +82,11 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- Dragging the player bar past the right edge of a phone screen no longer
+  carries it off the screen for good. The mobile browser widened the page to
+  take in the overhanging bar, and the next drag was kept on that wider page.
+  The bar is now kept on the visible screen, and its whole drag grip, not just
+  a 24px strip of the bar, stays in reach at every edge.
 - Clicking an image Jiffy is already playing turns it off again, as the README
   says. Because the original image is hidden under the player, the click used to
   miss it: pick mode ended, the player stayed up, and a link around the image
