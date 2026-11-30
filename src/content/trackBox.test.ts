@@ -2,7 +2,8 @@
 //
 // The interesting behaviour is all scheduling and teardown: one callback per
 // animation frame however many events arrive, capture-phase scroll so nested
-// scrollers count, and nothing firing once the caller has torn down. jsdom has
+// scrollers count, CSS transitions on the image's chain counting too, and nothing
+// firing once the caller has torn down. jsdom has
 // no layout, so we drive the tracker with events rather than real geometry, and
 // pump animation frames by hand so "one per frame" is actually observable.
 import "../test/setup-dom.ts";
@@ -141,13 +142,67 @@ function setup(parent: HTMLElement = document.body) {
   host.remove();
 }
 
+// ---- a CSS transition or animation on the chain repositions -----------------
+// Fading or turning the image changes no box size and no scroll position, so
+// only the transition's own events say it happened.
+{
+  const card = document.createElement("div");
+  document.body.appendChild(card);
+  const { img, calls, stop } = setup(card);
+  let expected = 1;
+  for (const [target, type] of [
+    [img, "transitionrun"],
+    [img, "transitionend"],
+    [card, "transitioncancel"],
+    [document.body, "animationend"],
+  ] as const) {
+    target.dispatchEvent(new window.Event(type, { bubbles: true }));
+    assert.equal(calls(), expected, `${type} schedules rather than calls straight through`);
+    flushFrame();
+    assert.equal(calls(), ++expected, `${type} on the chain repositions the caller`);
+  }
+  stop();
+  card.remove();
+}
+
+// ---- a transition elsewhere on the page is ignored --------------------------
+// A hover fade on some unrelated button can't move the image.
+{
+  const { calls, stop } = setup();
+  const button = document.createElement("button");
+  document.body.appendChild(button);
+  button.dispatchEvent(new window.Event("transitionend", { bubbles: true }));
+  flushFrame();
+  assert.equal(calls(), 1, "a transition off the chain doesn't reposition");
+  stop();
+  button.remove();
+}
+
+// ---- a transition inside a shadow tree is heard -----------------------------
+// Transition events don't cross a shadow boundary, so they have to be caught
+// on the elements inside it.
+{
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const shadow = host.attachShadow({ mode: "open" });
+  const inner = document.createElement("span");
+  shadow.appendChild(inner);
+  const { calls, stop } = setup(inner);
+  inner.dispatchEvent(new window.Event("transitionend", { bubbles: true }));
+  flushFrame();
+  assert.equal(calls(), 2, "a transition inside a web component repositions");
+  stop();
+  host.remove();
+}
+
 // ---- teardown detaches everything ------------------------------------------
 {
-  const { calls, observer, stop } = setup();
+  const { img, calls, observer, stop } = setup();
   stop();
   assert.equal(observer.disconnected, true, "the ResizeObserver is disconnected");
   window.dispatchEvent(new window.Event("scroll"));
   window.dispatchEvent(new window.Event("resize"));
+  img.dispatchEvent(new window.Event("transitionend", { bubbles: true }));
   flushFrame();
   assert.equal(calls(), 1, "no callback after teardown");
 }

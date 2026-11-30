@@ -3,15 +3,22 @@
 // The overlay canvas and the controls bar are both laid out from the image's
 // box in page coordinates, so both have to re-measure whenever that box moves
 // under them: the page (or any nested scroller) scrolls, the viewport resizes,
-// or the image itself changes size. That is one listener set with one teardown,
-// wanted identically in two places — hence this helper rather than a copy in
-// each.
+// the image itself changes size, or a style change fades, moves or turns it
+// without touching layout. That is one listener set with one teardown, wanted
+// identically in two places — hence this helper rather than a copy in each.
 import { parentElementOrHost } from "./transformBox";
 
 // Capture phase so scrolling in a nested container — a lightbox, a feed pane —
 // reaches us too: those events don't bubble to window. The same object is handed
 // to removeEventListener so the listener is actually removed.
 const SCROLL_OPTS: AddEventListenerOptions = { passive: true, capture: true };
+
+// CSS transitions and animations that start or settle on the image or an
+// ancestor. `transitionrun` catches one as it begins (a gallery spinning an image
+// round); the end events catch the value it lands on. A cancelled transition
+// stops at a new value too, so it counts as an end.
+const STYLE_EVENTS = ["transitionrun", "transitionend", "transitioncancel", "animationend"];
+const STYLE_EVENT_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 
 /**
  * Call `onChange` whenever `img`'s box may have moved, plus once immediately so
@@ -52,9 +59,29 @@ export function trackImageBox(img: Element, onChange: () => void): () => void {
   // The chain is walked once: an element being re-parented while a player is up
   // is rare, and re-observing per callback risks ResizeObserver's
   // fire-on-observe re-arming us in a loop.
+  const chain: Element[] = [];
+  for (let node: Element | null = img; node; node = parentElementOrHost(node)) chain.push(node);
+
   const resizeObserver = new ResizeObserver(schedule);
-  for (let node: Element | null = img; node; node = parentElementOrHost(node)) {
-    resizeObserver.observe(node);
+  for (const node of chain) resizeObserver.observe(node);
+
+  // An opacity or transform change on the image or an ancestor fades, moves or
+  // turns the image without changing any box size or scroll position, so none
+  // of the above notices it: a lazy-loader fading the image in after `load`
+  // would leave the caller at the opacity it was picked at, and a gallery
+  // rotating it would leave the caller at the old angle, until the next scroll.
+  //
+  // CSS transitions and animations announce themselves with events, heard on
+  // each element of the chain in the capture phase: they don't cross into or
+  // out of a shadow tree, so one listener on window would miss those inside a
+  // web component. Events from elements off the chain — a hover fade on a
+  // button elsewhere on the page — can't move the image and are ignored.
+  const inChain = new Set<EventTarget>(chain);
+  const onStyleEvent = (event: Event): void => {
+    if (event.target && inChain.has(event.target)) schedule();
+  };
+  for (const node of chain) {
+    for (const type of STYLE_EVENTS) node.addEventListener(type, onStyleEvent, STYLE_EVENT_OPTS);
   }
 
   return () => {
@@ -62,5 +89,10 @@ export function trackImageBox(img: Element, onChange: () => void): () => void {
     window.removeEventListener("scroll", schedule, SCROLL_OPTS);
     window.removeEventListener("resize", schedule);
     resizeObserver.disconnect();
+    for (const node of chain) {
+      for (const type of STYLE_EVENTS) {
+        node.removeEventListener(type, onStyleEvent, STYLE_EVENT_OPTS);
+      }
+    }
   };
 }
