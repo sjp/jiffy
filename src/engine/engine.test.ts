@@ -311,6 +311,43 @@ assert.equal(pp.state.playing, true, "ping-pong bounces at the start too");
 assert.equal(pp.state.index, 0, "ping-pong: turned around on frame 0");
 pp.pause();
 
+// play() on an end in ping-pong bounces off it instead of replaying from the
+// far edge. Paused while heading back, then sent to frame 0: plays forward.
+const ppHome = createEngine(frames, 200, clock);
+ppHome.setPingPong(true);
+t = 0;
+ppHome.play();
+runTickAt(150); // 0 → 150, frame 1
+runTickAt(250); // 150 → bounce at 200, heading back
+runTickAt(300); // 200 → 150, still moving backward
+ppHome.pause();
+ppHome.seekToIndex(0);
+t = 400;
+ppHome.play();
+assert.equal(ppHome.state.index, 0, "ping-pong: play on frame 0 stays there");
+assert.equal(ppHome.state.currentTime, 0, "ping-pong: play on frame 0 keeps the clock");
+runTickAt(500); // 0 → 100, forward
+assert.equal(ppHome.state.index, 1, "ping-pong: play on frame 0 heads forward");
+assert.equal(ppHome.state.currentTime, 100, "ping-pong: clock moved forward from 0");
+ppHome.pause();
+
+// Mirror: paused while heading forward, then sent to the last frame: plays back.
+const ppEnd = createEngine(frames, 200, clock);
+ppEnd.setPingPong(true);
+t = 0;
+ppEnd.play();
+runTickAt(50); // 0 → 50, still forward
+ppEnd.pause();
+ppEnd.seekToIndex(1);
+t = 100;
+ppEnd.play();
+assert.equal(ppEnd.state.index, 1, "ping-pong: play on the last frame stays there");
+assert.equal(ppEnd.state.currentTime, 100, "ping-pong: play on the last frame keeps the clock");
+runTickAt(150); // 100 → 50, backward
+assert.equal(ppEnd.state.index, 0, "ping-pong: play on the last frame heads backward");
+assert.equal(ppEnd.state.currentTime, 50, "ping-pong: clock moved backward from the last frame");
+ppEnd.pause();
+
 // Mutually exclusive at the engine level too: enabling one resets direction so
 // the live behaviour matches whichever was turned on last.
 const dirEngine = createEngine(frames, 200, clock);

@@ -35,6 +35,8 @@ const defaultClock: EngineClock = {
  * - `step` **clamps** at both ends (stepping past the last frame stays on it).
  * - `play()` parked on the end it would move away from restarts from the far
  *   edge (replay) — last→first when going forward, first→last when reversed.
+ *   In ping-pong it instead turns to play away from that end, as the bounce
+ *   would.
  * - Each pass over the end wraps the clock modulo `duration` and spends one of
  *   the image's declared repeats (`setRepeat`; `Infinity` by default, so it
  *   wraps forever). With none left, reaching the end parks on that frame and
@@ -177,9 +179,15 @@ export function createEngine(
 
   const play = (): void => {
     if (playing || frameCount === 0) return;
-    // Restart from the far edge if parked on the end we'd be moving away from
-    // (nothing left to play in the current direction).
-    if (dir > 0 && index >= frameCount - 1) {
+    // Ping-pong never parks, so sitting on an end only means the user paused
+    // or seeked there: turn towards the frames that are left, as the tick
+    // would on reaching that end. Otherwise restart from the far edge if
+    // parked on the end we'd be moving away from (nothing left to play in the
+    // current direction).
+    if (pingpong) {
+      if (index >= frameCount - 1) dir = -1;
+      else if (index <= 0) dir = 1;
+    } else if (dir > 0 && index >= frameCount - 1) {
       position = 0;
       index = 0;
       repeatsLeft = repeat;
