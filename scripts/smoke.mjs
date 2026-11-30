@@ -4,8 +4,8 @@
 //
 // Everything in `npm test` runs against jsdom with a faked `browser`, which is
 // what makes it fast and what makes it blind to a whole class of bug: the ones
-// that only exist in the extension runtime. Three findings from the 2026-09-06
-// review were exactly that shape and none of them could have been caught here:
+// that only exist in the extension runtime. Three bugs Jiffy has had were
+// exactly that shape, and none of them could have been caught there:
 //
 //   - the `browser.*` namespace not existing in the Chrome version the manifest
 //     names, so the service worker dies before it registers a listener;
@@ -17,8 +17,8 @@
 // So the assertions here are deliberately *outcome* assertions — what a user
 // would see — rather than unit-level ones, and the fixture page is built to be
 // hostile in the ways that broke those three: a scaled, margined <body> that a
-// misplaced overlay cannot survive (issue 05), the page scrolled away from the
-// origin, and a cross-origin image alongside the same-origin one.
+// misplaced overlay cannot survive, the page scrolled away from the origin, and
+// a cross-origin image alongside the same-origin one.
 //
 //   node scripts/smoke.mjs              # downloads the pinned Chrome if needed
 //   JIFFY_SMOKE_CHROME=/usr/bin/chromium node scripts/smoke.mjs
@@ -36,10 +36,11 @@
 // than a service worker and is exposed as no target puppeteer can attach to, so
 // there is no extension context to arm the pick from without adding a second
 // driving mechanism (an extension page opened as a tab) on top of a second
-// browser, a second install path and a second set of timing. All three findings
+// browser, a second install path and a second set of timing. All three bugs
 // this exists for are Chrome's; what stays uncovered is the Firefox content
 // script's own realm, where the overlay's mounting has to cross an Xray
-// boundary. See issues/21-test-suite-gaps.md.
+// boundary. Nothing automated exercises that, so it needs a manual run in
+// Firefox.
 //
 // The one thing this can't drive is the permission grant. `activeTab` is given
 // out when the user clicks the toolbar button, and `permissions.request` needs a
@@ -82,7 +83,7 @@ const READY_MS = 30_000;
 /**
  * The page under test. Two animated images on a deliberately awkward layout:
  *
- * - a `transform` and a margin on <body>, which is what issue 05 was about.
+ * - a `transform` and a margin on <body>, which once put the overlay off the image.
  *   A transformed <body> is a containing block, so an overlay hosted inside it
  *   is both offset by body's own box and scaled again by the transform — and
  *   subtracting the containing block's origin cannot undo a scale. Hosting on
@@ -283,9 +284,9 @@ async function resolveChrome(manifest) {
  * Colours at 25% and 75% across `selector`, a quarter of the way down it, read
  * off a real screenshot.
  *
- * The overlay's canvas lives in a CLOSED shadow root — page script can't reach
- * it, which is issue 07's fix and not something to work around here — so the
- * only honest way to ask what is on screen is to look at the screen. The
+ * The overlay's canvas lives in a CLOSED shadow root, so that page script can't
+ * read back the decoded pixels (see src/content/host.ts). That is deliberate and
+ * not something to work around here, so the only honest way to ask what is on screen is to look at the screen. The
  * screenshot goes back into the page as a data: URL (which taints nothing) and
  * is read with getImageData, so no PNG decoder is needed on this side.
  *

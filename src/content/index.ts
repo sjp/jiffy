@@ -235,8 +235,8 @@ function onPickScroll(): void {
 
 /**
  * Build a status callback that drives a toast anchored at the given viewport
- * point (issues #4/#5). The toast is created lazily on the first status so a
- * no-op pick (e.g. clicking an already-handled image) leaves nothing on screen;
+ * point. The toast is created lazily on the first status, so a pick that reports
+ * nothing (such as one that turns a player back off) leaves nothing on screen;
  * the "Loading…" message clears when the overlay mounts, while the terminal
  * messages auto-dismiss.
  */

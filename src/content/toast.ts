@@ -1,4 +1,4 @@
-// Transient status toast for the pick flow (issues #4/#5).
+// Transient status toast for the pick flow.
 //
 // Picking is a one-shot action with a slow middle (fetch + decode of a large GIF
 // can take a moment) and several silent dead-ends (a static PNG that sniffs as

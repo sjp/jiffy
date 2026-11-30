@@ -9,7 +9,8 @@ import type { Engine } from "../engine/types";
 /**
  * Handle one keydown for a controlled GIF. Returns true if the key was handled
  * (the caller should `preventDefault` to stop e.g. Space scrolling the page).
- * `step` already pauses, matching the step buttons (issues 08/10).
+ * `engine.step` pauses playback itself, so the arrow keys behave exactly like
+ * the step buttons without pausing here first.
  */
 export function handleControlKey(key: string, engine: Engine): boolean {
   switch (key) {
