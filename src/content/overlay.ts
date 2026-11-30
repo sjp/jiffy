@@ -212,8 +212,32 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   // Initial paint.
   draw(engine.state.index);
 
-  // Redraw whenever the engine advances/seeks.
-  const unsubscribe = engine.subscribe((s) => draw(s.index));
+  // Whether any of the img's box is in the viewport. A player scrolled out of
+  // view still advances — its clock keeps running, so the position stays right —
+  // but fetching and blitting frames nobody can see is wasted work, and on a
+  // long page with several players it adds up. Assumed visible until the
+  // observer's first report, and always where there is no IntersectionObserver.
+  let onScreen = true;
+  const visibility =
+    typeof IntersectionObserver === "function"
+      ? new IntersectionObserver((entries) => {
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          const wasOnScreen = onScreen;
+          onScreen = entry.isIntersecting;
+          // Coming back into view: the canvas still shows whatever frame was up
+          // when it left, so bring it to the one the engine is on now.
+          if (onScreen && !wasOnScreen) draw(engine.state.index);
+        })
+      : null;
+  // Observed on the img, not the canvas: the canvas mirrors the img's box, and
+  // the img is what the page lays out, scrolls and clips.
+  visibility?.observe(img);
+
+  // Redraw whenever the engine advances/seeks, while it can be seen.
+  const unsubscribe = engine.subscribe((s) => {
+    if (onScreen) draw(s.index);
+  });
 
   return {
     canvas,
@@ -228,6 +252,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
         img.style.setProperty("visibility", savedVisibility, savedVisibilityPriority);
       else img.style.removeProperty("visibility");
       unsubscribe();
+      visibility?.disconnect();
       untrack();
       mounted.remove();
     },

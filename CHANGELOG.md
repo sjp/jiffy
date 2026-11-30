@@ -14,6 +14,12 @@ read on the release.
 
 ## [Unreleased]
 
+### Changed
+
+- A player scrolled out of view stops drawing frames until it comes back, which
+  saves CPU and battery on long pages with several players. Playback carries on
+  in the meantime, so it is at the right point when it reappears.
+
 ### Fixed
 
 - Clicking an image Jiffy is already playing turns it off again, as the README

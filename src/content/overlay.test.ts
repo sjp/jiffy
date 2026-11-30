@@ -38,20 +38,50 @@ function flushFrame(): void {
   for (const cb of frameQueue.splice(0, frameQueue.length)) cb();
 }
 
+// Visibility reports under our control too: each observer is kept, so a test
+// can say when its img scrolls out of or back into view.
+interface FakeObserver {
+  report: (isIntersecting: boolean) => void;
+  observed: Element[];
+  disconnected: boolean;
+}
+const observers: FakeObserver[] = [];
+(globalThis as Record<string, unknown>).IntersectionObserver = class {
+  private record: FakeObserver;
+  constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+    this.record = {
+      report: (isIntersecting) => {
+        if (!this.record.disconnected) callback([{ isIntersecting }]);
+      },
+      observed: [],
+      disconnected: false,
+    };
+    observers.push(this.record);
+  }
+  observe(el: Element) {
+    this.record.observed.push(el);
+  }
+  disconnect() {
+    this.record.disconnected = true;
+  }
+};
+
 const { createOverlay } = await import("./overlay.ts");
 
 /** An engine that only does what the overlay uses: report an index and notify. */
 function fakeEngine(): Engine & { emit: (index: number) => void } {
   const subscribers = new Set<(s: EngineState) => void>();
   let index = 0;
+  const state = { index: 0 } as EngineState;
   return {
-    state: { index: 0 } as EngineState,
+    state,
     subscribe(fn: (s: EngineState) => void) {
       subscribers.add(fn);
       return () => subscribers.delete(fn);
     },
     emit(next: number) {
       index = next;
+      state.index = next;
       for (const fn of subscribers) fn({ index } as EngineState);
     },
   } as unknown as Engine & { emit: (index: number) => void };
@@ -202,6 +232,49 @@ overlay2.destroy();
     "important",
     "with the priority it had",
   );
+}
+
+// ---- an off-screen player doesn't draw -------------------------------------
+// The engine keeps advancing while the image is scrolled away, but no frame is
+// fetched or painted until it can be seen again, and then only the current one.
+{
+  const far = document.createElement("img");
+  document.body.appendChild(far);
+  const farEngine = fakeEngine();
+  const farSource = deferredSource([0, 1, 2, 3]);
+  let requested = 0;
+  const withBitmap = farSource.withBitmap.bind(farSource);
+  farSource.withBitmap = ((index: number, borrow: (bitmap: ImageBitmap) => unknown) => {
+    requested++;
+    return withBitmap(index, borrow);
+  }) as FrameSource["withBitmap"];
+
+  drawn.length = 0;
+  const overlay5 = createOverlay(far, farEngine, farSource);
+  const observer = observers[observers.length - 1]!;
+  assert.deepEqual(observer.observed, [far], "the img itself is watched");
+  assert.deepEqual(drawn, [{ resident: 0 }], "drawn on mount, before any visibility report");
+
+  observer.report(true); // the observer's first report: in view
+  assert.deepEqual(drawn, [{ resident: 0 }], "an in-view report alone doesn't redraw");
+
+  observer.report(false); // scrolled away
+  drawn.length = 0;
+  requested = 0;
+  farEngine.emit(1);
+  farEngine.emit(2);
+  assert.equal(requested, 0, "no frame is asked for while off-screen");
+  assert.deepEqual(drawn, [], "and nothing is painted");
+
+  observer.report(true); // scrolled back
+  assert.deepEqual(drawn, [{ resident: 2 }], "coming back paints the frame the engine is on");
+  assert.equal(requested, 1, "and only that one");
+
+  farEngine.emit(3);
+  assert.deepEqual(drawn, [{ resident: 2 }, { resident: 3 }], "then drawing carries on");
+
+  overlay5.destroy();
+  assert.equal(observer.disconnected, true, "the observer is let go on destroy");
 }
 
 console.log("overlay.test: OK");
