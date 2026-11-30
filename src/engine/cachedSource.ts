@@ -33,7 +33,7 @@ export interface CachedSourceOptions {
 
 /**
  * A `FrameSource` that produces frames on demand through `produce`, keeping the
- * most recently used `cacheSize` of them. `getBitmap` answers synchronously for
+ * most recently used `cacheSize` of them. `withBitmap` answers synchronously for
  * a resident frame or a cache hit, and otherwise queues a render.
  */
 export function createCachedSource(opts: CachedSourceOptions): FrameSource {
@@ -58,20 +58,25 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   // without any locking.
   let queue: Promise<unknown> = Promise.resolve();
 
-  const render = (i: number): Promise<ImageBitmap> => {
+  const render = <R>(i: number, borrow: (bitmap: ImageBitmap) => R): Promise<R> => {
     const result = queue.then(async () => {
       if (closed) throw new Error(closedMessage);
       // The queue may have produced it while we were waiting our turn.
-      const hit = cache.get(i);
-      if (hit) return hit;
-      await produce(i);
-      const bitmap = await createImageBitmap(canvas);
-      if (closed) {
-        bitmap.close();
-        throw new Error(closedMessage);
+      let bitmap = cache.get(i);
+      if (!bitmap) {
+        await produce(i);
+        const fresh = await createImageBitmap(canvas);
+        if (closed) {
+          fresh.close();
+          throw new Error(closedMessage);
+        }
+        remember(i, fresh);
+        bitmap = fresh;
       }
-      remember(i, bitmap);
-      return bitmap;
+      // Hand the bitmap over inside this step, before anything else can run: a
+      // later render resolving first could otherwise evict and close it in the
+      // gap before the caller got to draw.
+      return borrow(bitmap);
     });
     // The queue must survive a rejection, or one failure stalls every later frame.
     queue = result.catch(() => {});
@@ -82,17 +87,17 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
     width,
     height,
     frameCount,
-    getBitmap(index: number): ImageBitmap | Promise<ImageBitmap> {
+    withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R> {
       const i = Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
       const own = resident?.(i);
-      if (own) return own;
+      if (own) return borrow(own);
       const hit = cache.get(i);
       if (hit) {
         cache.delete(i); // re-insert → most recently used
         cache.set(i, hit);
-        return hit;
+        return borrow(hit);
       }
-      return render(i);
+      return render(i, borrow);
     },
     close(): void {
       closed = true;

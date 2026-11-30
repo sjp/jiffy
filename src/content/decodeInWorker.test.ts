@@ -15,7 +15,7 @@
 
 import assert from "node:assert/strict";
 
-import { installFakeCanvas, pixelAt, type FakeImageBitmap } from "../test/fakeCanvas.ts";
+import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 import { gifBytes } from "../test/gifFixture.ts";
 
 installFakeCanvas();
@@ -163,10 +163,10 @@ const white: [number, number, number, number] = [255, 255, 255, 255];
 
   // Frame 0 is a keyframe (it arrived as a bitmap); frame 1 has to be replayed
   // on this thread from that keyframe plus the step — the point of the split.
-  const frame0 = (await result.source.getBitmap(0)) as unknown as FakeImageBitmap;
+  const frame0 = await copyFrame(result.source, 0);
   assert.deepEqual(pixelAt(frame0, 0, 0), black, "keyframe survived the handoff");
   assert.deepEqual(pixelAt(frame0, 1, 0), white, "keyframe survived the handoff");
-  const frame1 = (await result.source.getBitmap(1)) as unknown as FakeImageBitmap;
+  const frame1 = await copyFrame(result.source, 1);
   assert.deepEqual(pixelAt(frame1, 0, 0), white, "replayed frame is correct");
   assert.deepEqual(pixelAt(frame1, 1, 0), black, "replayed frame is correct");
   result.source.close();

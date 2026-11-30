@@ -61,20 +61,23 @@ function fakeEngine(): Engine & { emit: (index: number) => void } {
 function deferredSource(residentIndexes: number[]): FrameSource & {
   settle: (index: number) => void;
 } {
-  const pending = new Map<number, (bitmap: unknown) => void>();
+  const pending = new Map<number, () => void>();
   return {
     width: 8,
     height: 4,
     frameCount: 10,
-    getBitmap(index: number) {
-      if (residentIndexes.includes(index)) return { resident: index } as unknown as ImageBitmap;
-      return new Promise<ImageBitmap>((resolve) => {
-        pending.set(index, resolve as (bitmap: unknown) => void);
+    withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R> {
+      if (residentIndexes.includes(index))
+        return borrow({ resident: index } as unknown as ImageBitmap);
+      return new Promise<R>((resolve) => {
+        pending.set(index, () =>
+          resolve(borrow({ recomposited: index } as unknown as ImageBitmap)),
+        );
       });
     },
     close() {},
     settle(index: number) {
-      pending.get(index)?.({ recomposited: index });
+      pending.get(index)?.();
       pending.delete(index);
     },
   };
@@ -141,7 +144,7 @@ const rejecting = {
   width: 2,
   height: 2,
   frameCount: 1,
-  getBitmap: () => Promise.reject(new Error("frameSource: closed")),
+  withBitmap: () => Promise.reject(new Error("frameSource: closed")),
   close() {},
 } as unknown as FrameSource;
 const engine2 = fakeEngine();

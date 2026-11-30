@@ -31,7 +31,7 @@ const DEFAULT_STEM = "frame";
 const OPAQUE_SCHEME = /^(?:data|blob):/i;
 
 /** The slice of a frame source an export needs: full-canvas size + pixels. */
-export type ExportSource = Pick<FrameSource, "width" | "height" | "getBitmap">;
+export type ExportSource = Pick<FrameSource, "width" | "height" | "withBitmap">;
 
 /** Copy/save the frame at an index. Both reject if the export can't be done. */
 export interface FrameExport {
@@ -74,17 +74,16 @@ function stemFromUrl(url: string): string {
 }
 
 /**
- * Encode one frame as a PNG. The bitmap belongs to the source (it may be a
- * retained keyframe), so it is drawn from and left alone — never closed here.
+ * Encode one frame as a PNG. The source lends the frame only for the draw, so
+ * the pixels are copied onto a canvas of our own and encoded from there.
  */
 export async function frameToPng(source: ExportSource, index: number): Promise<Blob> {
-  // `getBitmap` answers synchronously for a resident frame and with a promise
-  // for one it has to recomposite; awaiting covers both.
-  const bitmap = await source.getBitmap(index);
   const canvas = new OffscreenCanvas(source.width, source.height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("exportFrame: failed to acquire 2D context");
-  ctx.drawImage(bitmap, 0, 0);
+  // Synchronous for a resident frame, a promise for one the source has to
+  // recomposite; awaiting covers both.
+  await source.withBitmap(index, (bitmap) => ctx.drawImage(bitmap, 0, 0));
   return canvas.convertToBlob({ type: PNG_TYPE });
 }
 

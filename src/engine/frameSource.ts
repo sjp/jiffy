@@ -107,17 +107,26 @@ export const keyframeCount = (frameCount: number, interval = KEYFRAME_INTERVAL):
  * current frame rather than holding the frames itself, so how those pixels are
  * stored (keyframes + patches, or a live decoder) is the source's business.
  *
- * `getBitmap` returns synchronously when the frame is already resident (a
- * keyframe or a cache hit) and a promise when it has to be produced. The
- * returned bitmap is **owned by the source** — draw from it, don't keep it, and
- * don't close it; `close()` releases everything at once.
+ * Frames are lent, never handed out: `withBitmap` calls `borrow` with the frame's
+ * bitmap and the bitmap is guaranteed open for that call only. `borrow` must be
+ * synchronous — draw from the bitmap, don't keep it past the call, don't close
+ * it, and don't close the source from inside it. The source owns every bitmap
+ * and may evict one as soon as `borrow` returns; `close()` releases them all.
  */
 export interface FrameSource {
   /** Full-canvas (native) pixel dimensions — what the overlay sizes itself to. */
   readonly width: number;
   readonly height: number;
   readonly frameCount: number;
-  getBitmap(index: number): ImageBitmap | Promise<ImageBitmap>;
+  /**
+   * Call `borrow` with frame `index` (clamped to the frame range) and return what
+   * it returns. When the frame is already resident (a keyframe or a cache hit)
+   * `borrow` runs before this returns and its result comes back directly;
+   * otherwise the result is a promise that settles once the frame has been
+   * produced and `borrow` has run, or rejects if it can't be (the source was
+   * closed, the decode failed) without `borrow` being called.
+   */
+  withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R>;
   /**
    * Surrender everything this source holds, leaving it closed and unusable.
    * How the finished frames cross a thread boundary: the worker decode path
@@ -465,9 +474,9 @@ export function createBitmapSource(
     width,
     height,
     frameCount: bitmaps.length,
-    getBitmap(index: number): ImageBitmap {
+    withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R {
       const i = Math.min(Math.max(Math.trunc(index), 0), bitmaps.length - 1);
-      return bitmaps[i]!;
+      return borrow(bitmaps[i]!);
     },
     close(): void {
       for (const bitmap of bitmaps) bitmap.close();

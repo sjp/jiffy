@@ -18,6 +18,7 @@ import {
   FakeImageBitmap,
   FakePixelBlob,
   asFakeBitmap,
+  copyFrame,
   installFakeCanvas,
   pixelAt,
 } from "../test/fakeCanvas.ts";
@@ -113,14 +114,13 @@ assert.equal(reference.frameCount, FRAME_COUNT, "source reports frame count");
 
 const expected: FakeImageBitmap[] = [];
 for (let i = 0; i < FRAME_COUNT; i++) {
-  const bitmap = await reference.getBitmap(i);
-  expected.push(new FakeImageBitmap(bitmap as unknown as FakeImageBitmap));
+  expected.push(await copyFrame(reference, i));
 }
 
 // The reference holds every frame, so nothing is ever recomposited: each request
 // is answered synchronously.
 assert.ok(
-  !(reference.getBitmap(7) instanceof Promise),
+  !(reference.withBitmap(7, () => true) instanceof Promise),
   "an all-keyframe source answers synchronously",
 );
 
@@ -164,14 +164,14 @@ for (const interval of [2, 4, 8, 16, 64]) {
   ];
   for (const [name, order] of orders) {
     for (const i of order) {
-      assertFrameMatches(await source.getBitmap(i), i, `interval ${interval} ${name}`);
+      assertFrameMatches(await copyFrame(source, i), i, `interval ${interval} ${name}`);
     }
   }
 
   // Out-of-range indices clamp rather than throwing or returning undefined.
-  assertFrameMatches(await source.getBitmap(-5), 0, `interval ${interval} clamp-low`);
+  assertFrameMatches(await copyFrame(source, -5), 0, `interval ${interval} clamp-low`);
   assertFrameMatches(
-    await source.getBitmap(FRAME_COUNT + 5),
+    await copyFrame(source, FRAME_COUNT + 5),
     FRAME_COUNT - 1,
     `interval ${interval} clamp-high`,
   );
@@ -182,9 +182,10 @@ for (const interval of [2, 4, 8, 16, 64]) {
 // ---- keyframes really are the only bitmaps retained ----------------------
 
 const counted = await build(8);
-// Every bitmap the source ever produced, so we can check what close() releases.
+// Every bitmap the source ever lent, kept past the loan (which real callers must
+// not do) only so we can check what close() releases.
 const produced: FakeImageBitmap[] = [];
-for (let i = 0; i < FRAME_COUNT; i++) produced.push(asFakeBitmap(await counted.getBitmap(i)));
+for (let i = 0; i < FRAME_COUNT; i++) produced.push(await counted.withBitmap(i, asFakeBitmap));
 
 const keyframes = produced.filter((_, i) => i % 8 === 0);
 assert.equal(keyframes.length, keyframeCount(FRAME_COUNT, 8), "one keyframe per interval");
@@ -203,7 +204,7 @@ assert.ok(
 assert.ok(produced[FRAME_COUNT - 1]!.closed, "close() releases cached recomposited frames as well");
 // A closed source has nothing left to hand out.
 await assert.rejects(
-  async () => counted.getBitmap(3),
+  async () => counted.withBitmap(3, () => {}),
   /closed/,
   "a closed source refuses to recomposite",
 );
@@ -275,8 +276,8 @@ const blobKeyed = await createFrameSource({
   keyframeInterval: 2,
 });
 for (let i = blobSteps.length - 1; i >= 0; i--) {
-  const want = asFakeBitmap(await blobRef.getBitmap(i));
-  const got = asFakeBitmap(await blobKeyed.getBitmap(i));
+  const want = await copyFrame(blobRef, i);
+  const got = await copyFrame(blobKeyed, i);
   assert.deepEqual([...got.data], [...want.data], `blob patches: frame ${i}`);
 }
 blobRef.close();
@@ -349,8 +350,16 @@ const bitmaps = [expected[0]!, expected[1]!].map(
 ) as unknown as ImageBitmap[];
 const plain = createBitmapSource(WIDTH, HEIGHT, bitmaps);
 assert.equal(plain.frameCount, 2, "bitmap source frame count");
-assert.equal(plain.getBitmap(9), bitmaps[1], "bitmap source clamps high");
-assert.equal(plain.getBitmap(-1), bitmaps[0], "bitmap source clamps low");
+assert.equal(
+  plain.withBitmap(9, (b) => b),
+  bitmaps[1],
+  "bitmap source clamps high",
+);
+assert.equal(
+  plain.withBitmap(-1, (b) => b),
+  bitmaps[0],
+  "bitmap source clamps low",
+);
 plain.close();
 assert.ok(
   (bitmaps as unknown as FakeImageBitmap[]).every((b) => b.closed),

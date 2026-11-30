@@ -152,23 +152,26 @@ assert.equal(source.height, 4, "frame source height from the first decoded frame
 assert.ok(!closed, "the decoder stays open for the frame source");
 
 decodedIndexes.length = 0;
-assert.ok(await source.getBitmap(2), "frame 2 decoded on demand");
+assert.ok(await source.withBitmap(2, () => true), "frame 2 decoded on demand");
 assert.deepEqual(decodedIndexes, [2], "asked the decoder for exactly that frame");
 
 // A second request for a cached frame is answered synchronously, without going
 // back to the decoder.
-assert.ok(!(source.getBitmap(2) instanceof Promise), "a cached frame is synchronous");
+assert.ok(!(source.withBitmap(2, () => true) instanceof Promise), "a cached frame is synchronous");
 assert.deepEqual(decodedIndexes, [2], "a cache hit doesn't re-decode");
 
 // Out-of-range indices clamp.
 decodedIndexes.length = 0;
-assert.ok(await source.getBitmap(99), "an out-of-range index clamps to the last frame");
+assert.ok(
+  await source.withBitmap(99, () => true),
+  "an out-of-range index clamps to the last frame",
+);
 assert.deepEqual(decodedIndexes, [], "clamping landed on the cached last frame");
 
 source.close();
 assert.ok(closed, "close() closes the decoder");
 await assert.rejects(
-  async () => source.getBitmap(0),
+  async () => source.withBitmap(0, () => {}),
   /closed/,
   "a closed source refuses to decode",
 );

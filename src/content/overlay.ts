@@ -192,21 +192,17 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   const draw = (index: number): void => {
     if (!ctx || destroyed) return;
     const seq = ++drawSeq;
-    const bitmap = source.getBitmap(index);
-    // Duck-typed rather than `instanceof Promise`: the source may build its
-    // promise in another realm (Firefox's page/sandbox split).
-    if (typeof (bitmap as Partial<PromiseLike<ImageBitmap>>).then === "function") {
-      // Recomposited on demand. Teardown and cancellation reject the promise;
-      // there is nothing to paint either way, so swallow it.
-      (bitmap as Promise<ImageBitmap>).then(
-        (resolved) => {
-          if (seq === drawSeq) blit(resolved);
-        },
-        () => {},
-      );
-      return;
+    const painted = source.withBitmap(index, (bitmap) => {
+      if (seq === drawSeq) blit(bitmap);
+    });
+    // A resident frame has already painted. One that's recomposited on demand
+    // paints when it arrives; teardown and cancellation reject instead, and
+    // there's nothing to paint either way, so swallow it. Duck-typed rather
+    // than `instanceof Promise`: the source may build its promise in another
+    // realm (Firefox's page/sandbox split).
+    if (typeof (painted as Partial<PromiseLike<void>> | undefined)?.then === "function") {
+      (painted as Promise<void>).then(undefined, () => {});
     }
-    blit(bitmap as ImageBitmap);
   };
 
   // Place the canvas now, and keep it on the img's box through scroll, viewport

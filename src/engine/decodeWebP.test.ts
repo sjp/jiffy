@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 
-import { installFakeCanvas, pixelAt, type FakeImageBitmap } from "../test/fakeCanvas.ts";
+import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 
 installFakeCanvas();
 
@@ -154,8 +154,8 @@ assert.equal(duration, 200, "total duration == final cumulative time");
 
 // Frame 0 is always a keyframe, so it comes back without recompositing; frame 1
 // is replayed from it on demand.
-assert.ok(!(source.getBitmap(0) instanceof Promise), "frame 0 is a resident keyframe");
-assert.ok(await source.getBitmap(1), "frame 1 is recomposited on demand");
+assert.ok(!(source.withBitmap(0, () => true) instanceof Promise), "frame 0 is a resident keyframe");
+assert.ok(await source.withBitmap(1, () => true), "frame 1 is recomposited on demand");
 
 // ---- the ANIM background colour is ignored --------------------------------
 // Browsers ignore it (the container spec tells them to) and show the page
@@ -163,7 +163,7 @@ assert.ok(await source.getBitmap(1), "frame 1 is recomposited on demand");
 // every transparent animation. The shimmed frame blobs decode to nothing, so
 // every canvas pixel must still be transparent black.
 for (const index of [0, 1]) {
-  const bitmap = (await source.getBitmap(index)) as unknown as FakeImageBitmap;
+  const bitmap = await copyFrame(source, index);
   for (let y = 0; y < 4; y++) {
     for (let x = 0; x < 4; x++) {
       assert.deepEqual(
@@ -177,7 +177,7 @@ for (const index of [0, 1]) {
 
 source.close();
 await assert.rejects(
-  async () => source.getBitmap(1),
+  async () => source.withBitmap(1, () => {}),
   /closed/,
   "a closed source hands out nothing",
 );

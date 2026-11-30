@@ -35,7 +35,7 @@ const deps = {
       width: 4,
       height: 4,
       frameCount,
-      getBitmap: () => ({}),
+      withBitmap: () => undefined,
       close: () => closedSources++,
     },
     duration: 100 * frameCount,
@@ -185,7 +185,13 @@ ctrl.teardownAll();
   // must have its frame source dropped, not mounted.
   resolveDecode({
     frames: [{ time: 1, delay: 1 }],
-    source: { width: 1, height: 1, frameCount: 1, getBitmap: () => ({}), close: () => closed++ },
+    source: {
+      width: 1,
+      height: 1,
+      frameCount: 1,
+      withBitmap: () => undefined,
+      close: () => closed++,
+    },
     duration: 1,
     repeat: 0,
   });
@@ -337,7 +343,7 @@ ctrl.teardownAll();
         { time: 100, delay: 100 },
         { time: 200, delay: 100 },
       ],
-      source: { width: 4, height: 4, frameCount: 2, getBitmap: () => ({}), close: () => {} },
+      source: { width: 4, height: 4, frameCount: 2, withBitmap: () => undefined, close: () => {} },
       duration: 200,
       repeat: Infinity,
     }),

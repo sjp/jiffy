@@ -42,7 +42,9 @@ assert.equal(long.length, 64 + "-f001.png".length, "stem is truncated");
 
 // ---- encoding a frame ------------------------------------------------------
 // A source whose frames are 2x2 bitmaps; frame 1 answers with a promise, as a
-// real source does for a frame it has to recomposite.
+// real source does for a frame it has to recomposite. It lends each bitmap for
+// the call only and closes it the moment `borrow` returns — the earliest a real
+// source may evict — so an export that drew any later would encode nothing.
 const bitmapFor = (index: number) =>
   new FakeImageBitmap({
     width: 2,
@@ -50,29 +52,38 @@ const bitmapFor = (index: number) =>
     data: new Uint8ClampedArray(16).fill(index + 1),
   });
 let requested: number[] = [];
+let closedByExport = false;
 const source = {
   width: 2,
   height: 2,
-  getBitmap(index: number) {
+  withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R> {
     requested.push(index);
     const bitmap = bitmapFor(index);
-    return index === 1 ? Promise.resolve(bitmap) : bitmap;
+    const lend = (): R => {
+      const result = borrow(bitmap);
+      if (bitmap.closed) closedByExport = true;
+      bitmap.close();
+      return result;
+    };
+    return index === 1 ? Promise.resolve().then(lend) : lend();
   },
 };
+const pngBytes = async (png: Blob) => [...new Uint8Array(await png.arrayBuffer())];
 
 const png = await frameToPng(source, 0);
 assert.equal(png.type, "image/png", "encodes as PNG");
-assert.equal(png.size, 2 * 2 * 4, "the whole canvas is encoded");
+assert.deepEqual(await pngBytes(png), Array(16).fill(1), "the whole frame is encoded");
 assert.deepEqual(requested, [0], "asked the source for exactly the frame requested");
-
 // The frame belongs to the source, so the export must leave it open for playback.
-const owned = bitmapFor(0);
-await frameToPng({ width: 2, height: 2, getBitmap: () => owned }, 0);
-assert.equal(owned.closed, false, "the source's bitmap is drawn from, not consumed");
+assert.equal(closedByExport, false, "the source's bitmap is drawn from, not consumed");
 
 // A frame that has to be recomposited (promise) works the same way.
 requested = [];
-assert.equal((await frameToPng(source, 1)).size, 2 * 2 * 4, "awaits an async frame");
+assert.deepEqual(
+  await pngBytes(await frameToPng(source, 1)),
+  Array(16).fill(2),
+  "awaits an async frame",
+);
 assert.deepEqual(requested, [1]);
 
 // ---- clipboard -------------------------------------------------------------

@@ -13,7 +13,7 @@
 
 import assert from "node:assert/strict";
 
-import { installFakeCanvas, pixelAt, type FakeImageBitmap } from "../test/fakeCanvas.ts";
+import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 import { GIF, gifBytes } from "../test/gifFixture.ts";
 import {
   assertDecodeBudget,
@@ -62,16 +62,16 @@ assert.equal(duration, 200, "duration");
 const black: [number, number, number, number] = [0, 0, 0, 255];
 const white: [number, number, number, number] = [255, 255, 255, 255];
 
-const frame0 = (await source.getBitmap(0)) as unknown as FakeImageBitmap;
+const frame0 = await copyFrame(source, 0);
 assert.deepEqual(pixelAt(frame0, 0, 0), black, "frame 0 left pixel is black");
 assert.deepEqual(pixelAt(frame0, 1, 0), white, "frame 0 right pixel is white");
 
-const frame1 = (await source.getBitmap(1)) as unknown as FakeImageBitmap;
+const frame1 = await copyFrame(source, 1);
 assert.deepEqual(pixelAt(frame1, 0, 0), white, "frame 1 left pixel is white");
 assert.deepEqual(pixelAt(frame1, 1, 0), black, "frame 1 right pixel is black");
 
 // Seeking back to a keyframe must not disturb the recomposited frame.
-const frame0Again = (await source.getBitmap(0)) as unknown as FakeImageBitmap;
+const frame0Again = await copyFrame(source, 0);
 assert.deepEqual(pixelAt(frame0Again, 0, 0), black, "frame 0 still correct after a seek");
 
 source.close();
@@ -208,9 +208,9 @@ assert.equal(noGce.duration, 200, "duration is positive and finite");
 
 // The pixels still decode: an absent disposal method is method 0 (leave the
 // canvas alone), and an absent transparent index means no transparency.
-const noGce0 = (await noGce.source.getBitmap(0)) as unknown as FakeImageBitmap;
+const noGce0 = await copyFrame(noGce.source, 0);
 assert.deepEqual(pixelAt(noGce0, 0, 0), black, "GCE-less frame 0 left pixel is black");
-const noGce1 = (await noGce.source.getBitmap(1)) as unknown as FakeImageBitmap;
+const noGce1 = await copyFrame(noGce.source, 1);
 assert.deepEqual(pixelAt(noGce1, 0, 0), white, "GCE-less frame 1 left pixel is white");
 noGce.source.close();
 

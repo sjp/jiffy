@@ -56,6 +56,19 @@ export function asFakeBitmap(bitmap: unknown): FakeImageBitmap {
   return bitmap;
 }
 
+/** The part of a frame source a test reads pixels through. */
+interface LendsBitmaps {
+  withBitmap<R>(index: number, borrow: (bitmap: ImageBitmap) => R): R | Promise<R>;
+}
+
+/**
+ * A copy of frame `index`, safe to inspect after the source has moved on: the
+ * bitmap itself is only lent for the duration of the call.
+ */
+export async function copyFrame(source: LendsBitmaps, index: number): Promise<FakeImageBitmap> {
+  return source.withBitmap(index, (bitmap) => new FakeImageBitmap(asFakeBitmap(bitmap)));
+}
+
 /**
  * A Blob stand-in carrying decodable pixels, so `createImageBitmap(blob)` can
  * work in tests. The real WebP/APNG bitstreams can't be decoded in Node, so

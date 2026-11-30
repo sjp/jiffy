@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 
-import { installFakeCanvas, pixelAt, type FakeImageBitmap } from "../test/fakeCanvas.ts";
+import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 
 installFakeCanvas();
 
@@ -186,8 +186,8 @@ assert.equal(duration, 150, "total duration");
 
 // Frame 0 is always a keyframe, so it comes back without recompositing; frame 1
 // is replayed from it on demand.
-assert.ok(!(source.getBitmap(0) instanceof Promise), "frame 0 is a resident keyframe");
-assert.ok(await source.getBitmap(1), "frame 1 is recomposited on demand");
+assert.ok(!(source.withBitmap(0, () => true) instanceof Promise), "frame 0 is a resident keyframe");
+assert.ok(await source.withBitmap(1, () => true), "frame 1 is recomposited on demand");
 
 // ---- fcTL delays that need the browser's rules -----------------------------
 // Two things only APNG spells this way: delay_den = 0 means 1/100 s (not a
@@ -237,7 +237,7 @@ const withDelay = (num: number, den: number): ArrayBuffer => {
 // browsers have one and let the page show through instead. The shimmed frame
 // blobs decode to nothing, so the canvas must stay transparent black.
 for (const index of [0, 1]) {
-  const bitmap = (await source.getBitmap(index)) as unknown as FakeImageBitmap;
+  const bitmap = await copyFrame(source, index);
   for (let y = 0; y < 2; y++) {
     for (let x = 0; x < 2; x++) {
       assert.deepEqual(
@@ -251,7 +251,7 @@ for (const index of [0, 1]) {
 
 source.close();
 await assert.rejects(
-  async () => source.getBitmap(1),
+  async () => source.withBitmap(1, () => {}),
   /closed/,
   "a closed source hands out nothing",
 );
