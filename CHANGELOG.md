@@ -33,6 +33,10 @@ read on the release.
   every GIF takes less memory while it loads. Each frame is now decoded on its
   own, straight into the compact form the player keeps, instead of the whole
   file first being expanded into a temporary copy several times bigger.
+- GIF frames are turned into pixels faster, both while an animation loads and
+  each time a frame is redrawn during playback. Each pixel's colour is now
+  looked up and written in one step instead of four, and a frame the same size
+  as the one before reuses its buffer instead of allocating a new one.
 
 ### Fixed
 
