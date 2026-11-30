@@ -27,6 +27,8 @@ import {
 installFakeCanvas();
 
 const {
+  buildFrameSource,
+  closeFrameSourceData,
   createFrameSource,
   createBitmapSource,
   keyframeCount,
@@ -396,6 +398,89 @@ assert.ok(
   captured.every((b) => b.closed),
   "a cancelled build closes the keyframes it had captured",
 );
+
+// ---- restore-to-previous keeps only the frame's own rect --------------------
+// Checked against pixels worked out by hand, not against the all-bitmap path,
+// since both paths take their snapshots the same way.
+{
+  const RED = [255, 0, 0, 255];
+  const BLUE = [0, 0, 255, 255];
+  const strip = (width: number, rgba: number[]) =>
+    new FakePixelBlob(
+      width,
+      1,
+      Uint8ClampedArray.from({ length: width * 4 }, (_, i) => rgba[i % 4]!),
+    ) as unknown as Blob;
+  const empty: FrameStep = {
+    patch: null,
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+    clear: false,
+    dispose: DISPOSE_PREVIOUS,
+  };
+  const reverting: FrameStep[] = [
+    // A red backdrop.
+    {
+      patch: { kind: "blob", blob: strip(4, RED) },
+      x: 0,
+      y: 0,
+      width: 4,
+      height: 1,
+      clear: false,
+      dispose: DISPOSE_NONE,
+    },
+    empty,
+    // Blue over the right half, reverted once shown. At interval 2 it's a
+    // keyframe, so its stored snapshot is what a replay of frame 3 starts from.
+    {
+      patch: { kind: "blob", blob: strip(2, BLUE) },
+      x: 2,
+      y: 0,
+      width: 2,
+      height: 1,
+      clear: true,
+      dispose: DISPOSE_PREVIOUS,
+    },
+    // Nothing of its own, so it shows what the revert left.
+    empty,
+  ];
+
+  const data = await buildFrameSource({
+    width: 4,
+    height: 1,
+    steps: reverting,
+    keyframeInterval: 2,
+  });
+  const restore = data.keyframes[1]!.restore!;
+  assert.deepEqual([restore.width, restore.height], [2, 1], "the snapshot is the frame's rect");
+  assert.deepEqual([...restore.data], [...RED, ...RED], "holding what was under it");
+  closeFrameSourceData(data);
+
+  // Interval 2 replays frame 3 from the stored snapshot; interval 4 replays
+  // frames 1-3 from frame 0, taking its snapshots as it goes.
+  for (const keyframeInterval of [2, 4]) {
+    const replayed = await createFrameSource({
+      width: 4,
+      height: 1,
+      steps: reverting,
+      keyframeInterval,
+    });
+    const frame2 = await copyFrame(replayed, 2);
+    assert.deepEqual(pixelAt(frame2, 1, 0), RED, `interval ${keyframeInterval}: left half kept`);
+    assert.deepEqual(pixelAt(frame2, 3, 0), BLUE, `interval ${keyframeInterval}: frame 2 draws`);
+    const frame3 = await copyFrame(replayed, 3);
+    for (let x = 0; x < 4; x++) {
+      assert.deepEqual(
+        pixelAt(frame3, x, 0),
+        RED,
+        `interval ${keyframeInterval}: the revert puts pixel ${x} back`,
+      );
+    }
+    replayed.close();
+  }
+}
 
 // ---- only an animation that reads pixels back asks for a CPU canvas --------
 // `willReadFrequently` makes every draw onto the work canvas a software one in

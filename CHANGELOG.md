@@ -26,6 +26,9 @@ read on the release.
 - In Chrome, an animation whose frames never revert to the one before is
   composited with the browser's normal, hardware-accelerated canvas rather than
   a software one, which makes each frame cheaper to draw.
+- A frame that reverts to the one before it now keeps a copy of only the area
+  it draws over, not of the whole image, so these animations take less memory
+  and less work to play.
 
 ### Fixed
 

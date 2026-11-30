@@ -196,7 +196,8 @@ export interface Keyframe {
   index: number;
   bitmap: ImageBitmap;
   /**
-   * Canvas state this keyframe's DISPOSE_PREVIOUS reverts to. Only a keyframe
+   * Canvas state this keyframe's DISPOSE_PREVIOUS reverts to: just the pixels
+   * under the keyframe's own rect, which is all it can change. Only a keyframe
    * needs it stored: mid-run the replay produces its own snapshots, but a
    * replay *starting* just after this frame would otherwise have no way to
    * undo it.
@@ -250,7 +251,10 @@ interface Compositor {
    * starts, and after a failed replay — and always forces a keyframe rewind.
    */
   cursor: number;
-  /** Snapshot the current frame's DISPOSE_PREVIOUS would restore. */
+  /**
+   * What the current frame's DISPOSE_PREVIOUS would restore: the canvas under
+   * that frame's rect, from just before the frame was drawn.
+   */
   restoreSnapshot: ImageData | null;
   /** Blank the canvas and forget where we are. */
   seed(): void;
@@ -343,8 +347,14 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
     async drawStep(i: number): Promise<void> {
       const step = steps[i]!;
       // Snapshot BEFORE this frame's pixels land, so its disposal can undo it.
+      // Only the frame's own rect changes between here and that disposal, so
+      // that is all that needs keeping — often a small fraction of the canvas.
+      // An empty rect changes nothing (and getImageData refuses one).
       if (step.dispose === DISPOSE_PREVIOUS) {
-        compositor.restoreSnapshot = ctx.getImageData(0, 0, width, height);
+        compositor.restoreSnapshot =
+          step.width > 0 && step.height > 0
+            ? ctx.getImageData(step.x, step.y, step.width, step.height)
+            : null;
       }
       if (step.clear) ctx.clearRect(step.x, step.y, step.width, step.height);
       const patch = step.patch;
@@ -367,7 +377,7 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
       if (step.dispose === DISPOSE_BACKGROUND) {
         ctx.clearRect(step.x, step.y, step.width, step.height);
       } else if (step.dispose === DISPOSE_PREVIOUS && compositor.restoreSnapshot) {
-        ctx.putImageData(compositor.restoreSnapshot, 0, 0);
+        ctx.putImageData(compositor.restoreSnapshot, step.x, step.y);
       }
     },
   };
