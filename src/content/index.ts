@@ -163,6 +163,32 @@ let hovered = false;
 let hoverFrame = 0;
 
 /**
+ * An image this frame has already enhanced, if the point falls inside its box.
+ *
+ * The hit test can't find these: the overlay hides the <img> with `visibility:
+ * hidden` and its own host takes no pointer events, and hit testing skips both.
+ * The click target is then whatever sits under the image — often a link wrapping
+ * it — so without this a click meant to toggle the player off would end pick
+ * mode, leave the player up and let the link navigate. The overlay covers the
+ * image's bounding box, so that box is the area a click on the player lands in.
+ */
+function enhancedImageAt(x: number, y: number): HTMLImageElement | null {
+  for (const img of player?.instances.keys() ?? []) {
+    const r = img.getBoundingClientRect();
+    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return img;
+  }
+  return null;
+}
+
+/**
+ * The image a pick at this viewport point means: an enhanced image under the
+ * point first, since the hit test is blind to those, then the hit test itself.
+ */
+function imageAtPoint(x: number, y: number): HTMLImageElement | null {
+  return enhancedImageAt(x, y) ?? findImageAtPoint(x, y);
+}
+
+/**
  * Resolve the image under the last known pointer position and outline it, so the
  * user can see which image the click would land on before committing to it. The
  * candidate comes from the same hit test the click uses, so the box can't
@@ -171,7 +197,7 @@ let hoverFrame = 0;
 function updateHighlight(): void {
   hoverFrame = 0;
   if (!picking) return;
-  const img = findImageAtPoint(hoverX, hoverY);
+  const img = imageAtPoint(hoverX, hoverY);
   if (!img) {
     highlight?.hide();
     return;
@@ -371,17 +397,17 @@ function onPickVisibilityChange(): void {
 
 /**
  * Which image did this click mean? The point the user aimed at is the honest
- * answer — an image is very often covered by a stretched link, a caption
- * gradient or (once enhanced) Jiffy's own canvas, none of which the click target
- * can see past. The `event.target` path stays as the fallback for clicks that
- * carry no usable pointer position.
+ * answer — an image is very often covered by a stretched link or a caption
+ * gradient, which the click target can't see past, and an image Jiffy has
+ * enhanced is hidden under its overlay. The `event.target` path stays as the
+ * fallback for clicks that carry no usable pointer position.
  */
 function pickTarget(event: MouseEvent): HTMLImageElement | null {
   // Keyboard-activated clicks (Enter on a focused link) report (0, 0) rather
   // than a pointer position; hit-testing there would pick whatever happens to
   // sit in the top-left corner of the viewport.
   if (event.detail > 0 || event.clientX !== 0 || event.clientY !== 0) {
-    const hit = findImageAtPoint(event.clientX, event.clientY);
+    const hit = imageAtPoint(event.clientX, event.clientY);
     if (hit) return hit;
   }
   return (event.target as Element | null)?.closest("img") ?? null;
@@ -420,7 +446,7 @@ function onPickPress(event: MouseEvent): void {
  */
 function onPickTouchStart(event: TouchEvent): void {
   const touch = event.touches[0];
-  if (touch && findImageAtPoint(touch.clientX, touch.clientY)) event.stopPropagation();
+  if (touch && imageAtPoint(touch.clientX, touch.clientY)) event.stopPropagation();
 }
 
 function onPickClick(event: MouseEvent): void {

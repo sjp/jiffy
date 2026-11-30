@@ -3,14 +3,16 @@
 // `event.target.closest("img")` is not enough. Cards, galleries and lightboxes
 // routinely stack something over the image — a stretched link overlay, a
 // transparent "click to open" div, a caption gradient — so the click target is
-// that overlay, `closest("img")` finds nothing, and the pick looks broken. The
-// same is true of an image Jiffy has already enhanced: our own canvas covers it,
-// so a click meant to toggle it back off never resolves to the <img>.
+// that overlay, `closest("img")` finds nothing, and the pick looks broken.
 //
 // So we hit-test the click POINT instead and take the topmost <img> in the
 // returned stack. `elementsFromPoint` retargets shadow content to its host, so a
 // host in the stack is re-tested against its own shadow root (open roots only —
 // a closed one is nothing we can see into) before moving on down the stack.
+//
+// An image Jiffy has already enhanced is invisible to this: the overlay hides it
+// with `visibility: hidden` and hit testing skips hidden elements. The loader
+// (./index) checks its own live players by geometry before calling in here.
 //
 // The stack-walking is a pure function over an element list: jsdom implements
 // neither `elementsFromPoint` nor layout, so tests hand it a stack directly.

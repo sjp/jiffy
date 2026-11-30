@@ -416,6 +416,88 @@ reset();
   reset();
 }
 
+// ---- an enhanced image toggles off though the hit test can't see it --------
+// The overlay hides the <img> with `visibility: hidden` and its host takes no
+// pointer events, and a real hit test skips both — so a click on a player lands
+// on whatever is under the image, often the link wrapping it. Live players are
+// matched by their box instead, or that click would leave the player up and let
+// the link navigate.
+{
+  const stackAt = new Map<string, Element[]>();
+  const doc = document as unknown as {
+    elementsFromPoint?: (x: number, y: number) => Element[];
+  };
+  doc.elementsFromPoint = (x, y) => stackAt.get(`${x},${y}`) ?? [];
+  const move = (x: number, y: number) =>
+    document.dispatchEvent(
+      new window.MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
+    );
+
+  reset();
+  stubPlayerLoader();
+  const link = document.createElement("a");
+  link.href = "http://x/elsewhere";
+  const playing = imgWith("http://x/playing.gif");
+  playing.getBoundingClientRect = () =>
+    ({ top: 20, left: 30, right: 230, bottom: 120, width: 200, height: 100 }) as DOMRect;
+  link.appendChild(playing);
+  document.body.appendChild(link);
+  instances.set(playing, {});
+  // What a real hit test returns over a hidden image: the link, not the <img>.
+  stackAt.set("100,70", [link, document.body]);
+
+  enterPickMode();
+  await flush(); // the warm-up hands over the player
+
+  move(100, 70);
+  await nextFrame();
+  assert.equal(highlightHost()?.style.display, "block", "hovering a player outlines its image");
+
+  let pressReached = false;
+  const spy = () => (pressReached = true);
+  link.addEventListener("pointerdown", spy);
+  const press = new window.MouseEvent("pointerdown", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 100,
+    clientY: 70,
+  });
+  link.dispatchEvent(press);
+  link.removeEventListener("pointerdown", spy);
+  assert.equal(pressReached, false, "the press on a player never reaches the page");
+  assert.equal(press.defaultPrevented, true, "the press on a player is prevented");
+
+  const click = new window.MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 100,
+    clientY: 70,
+  });
+  link.dispatchEvent(click);
+  await flush();
+  assert.equal(tornDown, playing, "clicking a player toggles it off");
+  assert.equal(click.defaultPrevented, true, "the wrapping link doesn't navigate");
+  assert.equal(isPicking(), false, "the pick exits pick mode");
+
+  // Outside the player's box the click is the page's again.
+  instances.set(playing, {});
+  tornDown = null;
+  enterPickMode();
+  const miss = new window.MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 300,
+    clientY: 70,
+  });
+  link.dispatchEvent(miss);
+  await flush();
+  assert.equal(tornDown, null, "a click beside the player leaves it up");
+  assert.equal(miss.defaultPrevented, false, "and isn't swallowed");
+
+  delete doc.elementsFromPoint;
+  reset();
+}
+
 // ---- a first pick before the bundle arrives shows "Loading…" ---------------
 // The warm-up in enterPickMode usually wins the race, but on a cold, slow load
 // the click must not look like it did nothing.

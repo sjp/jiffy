@@ -14,6 +14,13 @@ read on the release.
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicking an image Jiffy is already playing turns it off again, as the README
+  says. Because the original image is hidden under the player, the click used to
+  miss it: pick mode ended, the player stayed up, and a link around the image
+  was followed.
+
 ## [0.4.0] — 2026-09-27
 
 ### Added
