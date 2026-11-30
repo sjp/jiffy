@@ -283,6 +283,59 @@ for (let i = blobSteps.length - 1; i >= 0; i--) {
 blobRef.close();
 blobKeyed.close();
 
+// ---- a patch that won't decode draws nothing -----------------------------
+// Browsers skip a corrupt frame and keep playing the rest, so one undecodable
+// blob must cost only its own pixels, not the whole animation.
+{
+  const corrupt = new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" });
+  const realDecode = globalThis.createImageBitmap;
+  (globalThis as Record<string, unknown>).createImageBitmap = async (source: unknown) => {
+    if (source === corrupt) throw new DOMException("The source image could not be decoded.");
+    return realDecode(source as ImageBitmapSource);
+  };
+  const warnings: unknown[][] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args);
+
+  const step = (blob: Blob, x: number): FrameStep => ({
+    patch: { kind: "blob", blob },
+    x,
+    y: 0,
+    width: 1,
+    height: 1,
+    clear: false,
+    dispose: DISPOSE_NONE,
+  });
+  try {
+    // Interval 2, so frame 1 isn't a keyframe and is replayed on playback too.
+    const withCorrupt = await createFrameSource({
+      width: 2,
+      height: 1,
+      steps: [
+        step(solid(255, 0, 0, 255, 1, 1), 0),
+        step(corrupt, 1),
+        step(solid(0, 0, 255, 255, 1, 1), 1),
+      ],
+      keyframeInterval: 2,
+    });
+    assert.equal(withCorrupt.frameCount, 3, "the corrupt frame keeps its place in the timeline");
+    const frame1 = await copyFrame(withCorrupt, 1);
+    assert.deepEqual(pixelAt(frame1, 0, 0), [255, 0, 0, 255], "frame 1 still shows frame 0");
+    assert.deepEqual(pixelAt(frame1, 1, 0), [0, 0, 0, 0], "frame 1 draws nothing of its own");
+    const frame2 = await copyFrame(withCorrupt, 2);
+    assert.deepEqual(pixelAt(frame2, 1, 0), [0, 0, 255, 255], "the frame after it still draws");
+    withCorrupt.close();
+  } finally {
+    globalThis.createImageBitmap = realDecode;
+    console.warn = realWarn;
+  }
+  assert.ok(warnings.length > 0, "the undecodable frame is reported");
+  assert.ok(
+    warnings.every((args) => String(args[0]).includes("frame 1")),
+    "the report names the frame that failed",
+  );
+}
+
 // ---- an aborted build leaves nothing behind ------------------------------
 
 // The build checks the signal once per frame, so an already-aborted signal bails

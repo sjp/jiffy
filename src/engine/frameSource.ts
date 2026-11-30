@@ -292,6 +292,27 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
     ctx.drawImage(stage, step.x, step.y);
   };
 
+  /** Steps whose patch failed to decode, so each is only reported once. */
+  const undecodable = new Set<number>();
+
+  /**
+   * Decode a blob patch, or return null if the browser can't. A corrupt frame
+   * (say, the last one of a file that was cut short) then draws nothing and
+   * the frames around it still play, which is what browsers do with one,
+   * instead of losing the whole animation to it.
+   */
+  const decodeBlob = async (i: number, blob: Blob): Promise<ImageBitmap | null> => {
+    try {
+      return await createImageBitmap(blob);
+    } catch (err) {
+      if (!undecodable.has(i)) {
+        undecodable.add(i);
+        console.warn(`[jiffy] frame ${i} couldn't be decoded; drawing nothing for it`, err);
+      }
+      return null;
+    }
+  };
+
   const compositor: Compositor = {
     canvas,
     ctx,
@@ -314,9 +335,11 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
       const patch = step.patch;
       if (patch) {
         if (patch.kind === "blob") {
-          const bitmap = await createImageBitmap(patch.blob);
-          ctx.drawImage(bitmap, step.x, step.y);
-          bitmap.close();
+          const bitmap = await decodeBlob(i, patch.blob);
+          if (bitmap) {
+            ctx.drawImage(bitmap, step.x, step.y);
+            bitmap.close();
+          }
         } else {
           drawIndexed(step, patch);
         }
