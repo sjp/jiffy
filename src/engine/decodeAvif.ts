@@ -26,6 +26,7 @@
 // the wild) and produces undecodable inter-frames. ImageDecoder sidesteps both
 // the container parsing and the AV1 decoding.
 
+import { createCachedSource } from "./cachedSource";
 import type { FrameSource } from "./frameSource";
 import {
   assertDecodeBudget,
@@ -229,61 +230,23 @@ function createDecoderSource(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("decodeAvif: failed to acquire 2D context");
 
-  const cache = new Map<number, ImageBitmap>(); // insertion-ordered → LRU
-  let closed = false;
-  // The one work canvas is shared, so decodes must not interleave.
-  let queue: Promise<unknown> = Promise.resolve();
-
-  const render = (i: number): Promise<ImageBitmap> => {
-    const result = queue.then(async () => {
-      if (closed) throw new Error("decodeAvif: source closed");
-      const hit = cache.get(i);
-      if (hit) return hit;
+  return createCachedSource({
+    width,
+    height,
+    frameCount,
+    canvas,
+    produce: async (i) => {
       const { image } = await decoder.decode({ frameIndex: i, completeFramesOnly: true });
       // Each ImageDecoder frame is already fully composited, so just clear and
       // draw it whole (clear so any transparency copies rather than blends).
       ctx.clearRect(0, 0, width, height);
       ctx.drawImage(image, 0, 0);
       image.close(); // release the VideoFrame's backing memory promptly
-      const bitmap = await createImageBitmap(canvas);
-      if (closed) {
-        bitmap.close();
-        throw new Error("decodeAvif: source closed");
-      }
-      cache.set(i, bitmap);
-      while (cache.size > CACHE_SIZE) {
-        const oldest = cache.keys().next().value as number;
-        cache.get(oldest)!.close();
-        cache.delete(oldest);
-      }
-      return bitmap;
-    });
-    // The queue must survive a rejection, or one failure stalls every later frame.
-    queue = result.catch(() => {});
-    return result;
-  };
-
-  return {
-    width,
-    height,
-    frameCount,
-    getBitmap(index: number): ImageBitmap | Promise<ImageBitmap> {
-      const i = Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
-      const hit = cache.get(i);
-      if (hit) {
-        cache.delete(i); // re-insert → most recently used
-        cache.set(i, hit);
-        return hit;
-      }
-      return render(i);
     },
-    close(): void {
-      closed = true;
-      for (const bitmap of cache.values()) bitmap.close();
-      cache.clear();
-      decoder.close();
-    },
-  };
+    onClose: () => decoder.close(),
+    closedMessage: "decodeAvif: source closed",
+    cacheSize: CACHE_SIZE,
+  });
 }
 
 /** A VideoFrame duration (microseconds, or absent) as a playable delay in ms. */
