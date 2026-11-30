@@ -255,6 +255,25 @@ function assertFrame(sample, frame, what) {
   assert.ok(isDark(dark) && isLight(light), `${what}: expected frame ${frame}, saw ${seen}`);
 }
 
+/**
+ * How many overlays and control bars are on the page, read from their hosts on
+ * <html>. The overlay's shadow root is closed, so its host is told apart by the
+ * stacking order it carries rather than by anything inside it; the bar's is
+ * open, and has the bar in it.
+ */
+function jiffyHosts(page) {
+  return page.evaluate(() => {
+    const hosts = [...document.documentElement.children];
+    return {
+      overlays: hosts.filter((el) => el.shadowRoot === null && el.style.zIndex === "2147483646")
+        .length,
+      controls: hosts.filter((el) =>
+        el.shadowRoot?.querySelector('[aria-label="Jiffy playback controls"]'),
+      ).length,
+    };
+  });
+}
+
 /** Arm pick mode in the tab at `pageUrl` the way the popup does. */
 async function armPick(worker, pageUrl) {
   await worker.evaluate(async (url) => {
@@ -451,6 +470,10 @@ try {
       document.querySelector("#remote").style.getPropertyValue("visibility") === "hidden",
   );
   check("both players are up at once", () => assert.equal(bothUp, true));
+  const bothHosts = await jiffyHosts(page);
+  check("each player has its own overlay and control bar", () =>
+    assert.deepEqual(bothHosts, { overlays: 2, controls: 2 }),
+  );
 
   // ---- picking a playing image again turns it off -------------------------
   // The overlay hides the <img> with `visibility: hidden`, and a real hit test
@@ -476,6 +499,12 @@ try {
     toggledOff = false;
   }
   check("picking a playing image again turns it off", () => assert.equal(toggledOff, true));
+  // Its image coming back is half of it; the overlay and the bar have to go too,
+  // or a canvas frozen on the last frame would still sit over the picture.
+  const afterToggle = await jiffyHosts(page);
+  check("turning it off removes its overlay and control bar", () =>
+    assert.deepEqual(afterToggle, { overlays: 1, controls: 1 }),
+  );
   check("the link around the toggled image was not followed", () =>
     assert.equal(page.url(), pageUrl),
   );
