@@ -16,11 +16,6 @@ read on the release.
 
 ### Changed
 
-- The player is about a fifth smaller, so the first pick in a page has less to
-  load and parse. The GIF, WebP and APNG decoders normally run in the
-  background decoder, which has its own copy, so the player now loads them only
-  when an image has to be decoded on the page instead. An animated AVIF, which
-  is always decoded on the page, loads only its own decoder.
 - The README now has a Known limitations section. It explains that an animated
   AVIF plays forwards smoothly but can be slow to play in reverse, in the
   backward half of ping-pong, or when stepping or scrubbing backwards, because
