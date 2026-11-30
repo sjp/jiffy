@@ -274,6 +274,24 @@ function jiffyHosts(page) {
   });
 }
 
+/**
+ * Click the control labelled `label` in the first control bar that has one, and
+ * say whether there was one. The controls' host is the one on <html> whose
+ * (open) shadow root has the bar in it; the overlay's is closed and reads as
+ * shadowRoot === null.
+ */
+function pressControl(page, label) {
+  return page.evaluate((name) => {
+    const selector = `[aria-label="${name}"]`;
+    const host = [...document.documentElement.children].find((el) =>
+      el.shadowRoot?.querySelector(selector),
+    );
+    if (!host) return false;
+    host.shadowRoot.querySelector(selector).click();
+    return true;
+  }, label);
+}
+
 /** Arm pick mode in the tab at `pageUrl` the way the popup does. */
 async function armPick(worker, pageUrl) {
   await worker.evaluate(async (url) => {
@@ -433,16 +451,7 @@ try {
   );
 
   // ---- the controls are there and drive playback --------------------------
-  const stepped = await page.evaluate(() => {
-    // The controls' host is the one on <html> whose (open) shadow root has the
-    // bar in it; the overlay's is closed and reads as shadowRoot === null.
-    const host = [...document.documentElement.children].find((el) =>
-      el.shadowRoot?.querySelector('[aria-label="Next frame"]'),
-    );
-    if (!host) return false;
-    host.shadowRoot.querySelector('[aria-label="Next frame"]').click();
-    return true;
-  });
+  const stepped = await pressControl(page, "Next frame");
   check("the control bar is mounted next to the image", () => assert.equal(stepped, true));
 
   const frame1 = await sampleImage(page, "#local");
@@ -512,6 +521,27 @@ try {
     () => document.querySelector("#remote")?.style.getPropertyValue("visibility") === "hidden",
   );
   check("the other player stays up", () => assert.equal(remoteStillUp, true));
+
+  // ---- the ✕ closes a player ----------------------------------------------
+  // The other way out, and the one most people use. The remote player is the
+  // only one left, so its bar is the only one with a Close button, and closing
+  // it should leave the page as it was before the first pick.
+  const closed = await pressControl(page, "Close");
+  check("the control bar has a close button", () => assert.equal(closed, true));
+  let closedRestored = true;
+  try {
+    await page.waitForFunction(
+      () => document.querySelector("#remote")?.style.getPropertyValue("visibility") === "",
+      { timeout: READY_MS },
+    );
+  } catch {
+    closedRestored = false;
+  }
+  check("closing a player puts its image back", () => assert.equal(closedRestored, true));
+  const afterClose = await jiffyHosts(page);
+  check("closing a player removes its overlay and control bar", () =>
+    assert.deepEqual(afterClose, { overlays: 0, controls: 0 }),
+  );
 
   check("the page logged no uncaught errors", () => assert.deepEqual(pageErrors, []));
 } finally {
