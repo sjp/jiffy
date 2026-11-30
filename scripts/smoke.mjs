@@ -543,6 +543,56 @@ try {
     assert.deepEqual(afterClose, { overlays: 0, controls: 0 }),
   );
 
+  // ---- a fade with no scroll reaches the overlay ---------------------------
+  // Lazy-loaders pick an image up at `opacity: 0` and fade it in once it has
+  // loaded. Nothing about that scrolls, resizes or reflows, so the overlay has
+  // to hear of it from the transition itself, or it stays as invisible as the
+  // image was when it was picked. The fade is driven from a stylesheet rather
+  // than the image's own `style` or `class`, which the overlay also watches,
+  // so that the transition's events are the only signal there is.
+  await page.evaluate(() => {
+    const style = document.createElement("style");
+    style.id = "fade";
+    style.textContent = "#local { opacity: 0; }";
+    document.head.append(style);
+  });
+  await pick(worker, page, pageUrl, "#local");
+  const transparent = await sampleImage(page, "#local");
+  // Neither black nor white: the page's own grey shows through both halves.
+  const isGrey = (rgb) => !isDark(rgb) && !isLight(rgb);
+  check("the overlay is as transparent as the image it covers", () =>
+    assert.ok(
+      isGrey(transparent.left) && isGrey(transparent.right),
+      `saw left=rgb(${transparent.left}) right=rgb(${transparent.right})`,
+    ),
+  );
+  const fadedIn = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const img = document.querySelector("#local");
+        const timer = setTimeout(() => resolve(false), 5000);
+        img.addEventListener(
+          "transitionend",
+          () => {
+            clearTimeout(timer);
+            resolve(true);
+          },
+          { once: true },
+        );
+        document.querySelector("#fade").textContent =
+          "#local { opacity: 1; transition: opacity 300ms linear; }";
+      }),
+  );
+  check("the image faded in", () => assert.equal(fadedIn, true));
+  // The overlay's update is coalesced to the next animation frame; give it two.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const opaque = await sampleImage(page, "#local");
+  check("an opacity fade with no scroll shows on the overlay", () =>
+    assertFrame(opaque, 0, "after the fade"),
+  );
+
   check("the page logged no uncaught errors", () => assert.deepEqual(pageErrors, []));
 } finally {
   await browserInstance?.close();
