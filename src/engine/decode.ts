@@ -16,22 +16,16 @@ import { decodeAvif, isAnimatedAvif } from "./decodeAvif";
 import { decodeWebP, isAnimatedWebP } from "./decodeWebP";
 import {
   createFrameSource,
-  keyframeCount,
+  nonPatchBytes,
   DISPOSE_BACKGROUND,
   DISPOSE_NONE,
   DISPOSE_PREVIOUS,
   type Dispose,
   type FrameStep,
+  type StepShape,
 } from "./frameSource";
 import { decodeGifImage, parseGif, type GifColorTable, type GifImage } from "./gif";
-import {
-  assertDecodeBudget,
-  bitmapBytes,
-  normalizeDelay,
-  playbackOverheadBytes,
-  type DecodeResult,
-  type Frame,
-} from "./types";
+import { assertDecodeBudget, normalizeDelay, type DecodeResult, type Frame } from "./types";
 
 /**
  * Thrown when the bytes aren't an animated image we can control — none of the
@@ -142,21 +136,18 @@ function toStep(bytes: Uint8Array, image: GifImage, palettes: Map<string, Uint32
 }
 
 /**
- * Peak bytes decoding a `width`×`height` GIF whose frames patch `patchAreas`
- * pixels each. Each frame's LZW output is written straight into the
+ * Peak bytes decoding a `width`×`height` GIF whose frames patch the rects
+ * `frames` describe. Each frame's LZW output is written straight into the
  * `Uint8Array` that is kept for it, so the peak is just what is retained — one
- * indexed byte per patch pixel, a keyframe bitmap every KEYFRAME_INTERVAL, and
- * the player's cache and canvases — and the largest transient, the decoder's
- * fixed ~12 KB of code tables, is too small to cost.
+ * indexed byte per patch pixel, plus what `nonPatchBytes` counts: keyframe
+ * bitmaps, revert snapshots and the player's cache and canvases — and the
+ * largest transient, the decoder's fixed ~12 KB of code tables, is too small to
+ * cost.
  */
-export function gifPeakBytes(width: number, height: number, patchAreas: readonly number[]): number {
+export function gifPeakBytes(width: number, height: number, frames: readonly StepShape[]): number {
   let patchPixels = 0;
-  for (const area of patchAreas) patchPixels += area;
-  return (
-    patchPixels +
-    bitmapBytes(width, height) * keyframeCount(patchAreas.length) +
-    playbackOverheadBytes(width, height)
-  );
+  for (const frame of frames) patchPixels += frame.width * frame.height;
+  return patchPixels + nonPatchBytes(width, height, frames);
 }
 
 /**
@@ -182,7 +173,8 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
   const { width, height } = gif;
 
   // Budget check BEFORE decompressing. Every figure comes from the frames'
-  // *patch* areas, which the image descriptors give for free. Costing every
+  // *patch* rects and disposals, which the image descriptors and graphic
+  // control extensions give for free. Costing every
   // frame at the full logical screen instead over-estimates by orders of
   // magnitude for the common GIF, which is small patches over a static
   // background, and refused images that fit.
@@ -190,7 +182,11 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
     gifPeakBytes(
       width,
       height,
-      gif.images.map((image) => image.width * image.height),
+      gif.images.map((image) => ({
+        width: image.width,
+        height: image.height,
+        dispose: toDispose(image.disposal),
+      })),
     ),
   );
 

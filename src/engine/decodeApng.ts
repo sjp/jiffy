@@ -33,7 +33,7 @@
 
 import {
   createFrameSource,
-  keyframeCount,
+  nonPatchBytes,
   patchBytes,
   DISPOSE_BACKGROUND,
   DISPOSE_NONE,
@@ -41,14 +41,7 @@ import {
   type Dispose,
   type FrameStep,
 } from "./frameSource";
-import {
-  assertDecodeBudget,
-  bitmapBytes,
-  normalizeDelay,
-  playbackOverheadBytes,
-  type DecodeResult,
-  type Frame,
-} from "./types";
+import { assertDecodeBudget, normalizeDelay, type DecodeResult, type Frame } from "./types";
 
 const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -361,11 +354,9 @@ export async function decodeApng(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     frames.push({ time: elapsed, delay });
   }
 
-  // Retained cost: the keyframe bitmaps, the player's cache and canvases, and
-  // every frame's reconstructed PNG.
-  let retained =
-    bitmapBytes(canvasWidth, canvasHeight) * keyframeCount(steps.length) +
-    playbackOverheadBytes(canvasWidth, canvasHeight);
+  // Retained cost: the keyframe bitmaps, any revert snapshots, the player's
+  // cache and canvases, and every frame's reconstructed PNG.
+  let retained = nonPatchBytes(canvasWidth, canvasHeight, steps);
   for (const step of steps) retained += patchBytes(step);
   assertDecodeBudget(retained);
 

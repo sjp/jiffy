@@ -31,7 +31,7 @@
 // and hydrates the result on it (see src/content/decodeInWorker.ts).
 
 import { createCachedSource } from "./cachedSource";
-import { throwIfAborted } from "./types";
+import { bitmapBytes, playbackOverheadBytes, throwIfAborted } from "./types";
 
 /**
  * Frames between keyframes. 16 is the knee of the curve: memory drops ~16× for
@@ -103,6 +103,39 @@ export function patchBytes(step: FrameStep): number {
 /** Number of full-canvas bitmaps a `frameCount`-frame source will retain. */
 export const keyframeCount = (frameCount: number, interval = KEYFRAME_INTERVAL): number =>
   Math.max(1, Math.ceil(frameCount / interval));
+
+/** What the memory estimate needs of a step, which a container gives before any decoding. */
+export type StepShape = Pick<FrameStep, "width" | "height" | "dispose">;
+
+/**
+ * Bytes the DISPOSE_PREVIOUS snapshots of `steps` cost, each the size of its
+ * frame's rect. A keyframe keeps its snapshot for the player's lifetime; any
+ * other frame's is taken as it is drawn and dropped by the next one that
+ * reverts, so only one of those — at most the largest — is held at a time.
+ */
+export function restoreBytes(steps: readonly StepShape[], interval = KEYFRAME_INTERVAL): number {
+  let kept = 0;
+  let transient = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i]!;
+    if (step.dispose !== DISPOSE_PREVIOUS) continue;
+    const bytes = bitmapBytes(step.width, step.height);
+    if (i % interval === 0) kept += bytes;
+    else transient = Math.max(transient, bytes);
+  }
+  return kept + transient;
+}
+
+/**
+ * Bytes a player of `steps` on a `width`×`height` canvas holds besides the
+ * patches themselves: the keyframe bitmaps, the DISPOSE_PREVIOUS snapshots and
+ * the playback cache and canvases. A decoder adds its patches' bytes and checks
+ * the sum against the decode budget.
+ */
+export const nonPatchBytes = (width: number, height: number, steps: readonly StepShape[]): number =>
+  bitmapBytes(width, height) * keyframeCount(steps.length) +
+  restoreBytes(steps) +
+  playbackOverheadBytes(width, height);
 
 /**
  * Pixels for an animation, addressed by frame index. The overlay asks for the

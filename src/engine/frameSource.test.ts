@@ -32,7 +32,9 @@ const {
   createFrameSource,
   createBitmapSource,
   keyframeCount,
+  nonPatchBytes,
   patchBytes,
+  restoreBytes,
   DISPOSE_BACKGROUND,
   DISPOSE_NONE,
   DISPOSE_PREVIOUS,
@@ -617,6 +619,33 @@ assert.equal(patchBytes({ ...steps[0]!, patch: null }), 0, "a patchless step cos
 assert.equal(keyframeCount(0), 1, "an empty animation still costs one canvas");
 assert.equal(keyframeCount(16), 1, "16 frames at interval 16 → 1 keyframe");
 assert.equal(keyframeCount(17), 2, "17 frames at interval 16 → 2 keyframes");
+
+// ---- restoreBytes / nonPatchBytes ----------------------------------------
+{
+  const shape = (width: number, height: number, dispose: FrameStep["dispose"]) => ({
+    width,
+    height,
+    dispose,
+  });
+  const shapes = [
+    shape(2, 3, DISPOSE_PREVIOUS), // keyframe at interval 2: kept
+    shape(5, 5, DISPOSE_PREVIOUS), // between keyframes: transient
+    shape(9, 9, DISPOSE_BACKGROUND), // takes no snapshot
+    shape(4, 1, DISPOSE_PREVIOUS), // transient, smaller than frame 1's
+    shape(1, 1, DISPOSE_NONE), // a keyframe that doesn't revert keeps nothing
+  ];
+  assert.equal(
+    restoreBytes(shapes, 2),
+    (2 * 3 + 5 * 5) * 4,
+    "each reverting keyframe's rect, plus the largest other one",
+  );
+  assert.equal(restoreBytes([shape(9, 9, DISPOSE_NONE)]), 0, "nothing reverts, nothing kept");
+  assert.equal(
+    nonPatchBytes(10, 10, [shape(10, 10, DISPOSE_PREVIOUS)]),
+    10 * 10 * 4 * (1 + 1 + 11),
+    "a keyframe, its snapshot, and the player's cache and three canvases",
+  );
+}
 
 // ---- createBitmapSource --------------------------------------------------
 

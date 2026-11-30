@@ -30,6 +30,8 @@ import {
 installFakeCanvas();
 
 const { decode, gifPeakBytes, NotAnimatedError } = await import("./decode.ts");
+const { DISPOSE_NONE, DISPOSE_PREVIOUS } = await import("./frameSource.ts");
+type StepShape = import("./frameSource.ts").StepShape;
 
 // ---- assertions ----------------------------------------------------------
 
@@ -437,12 +439,34 @@ assert.equal(patched.frames.length, 200, "small patches on a large canvas are no
 // costing a decompression transient for every frame at once put them at ~2.7 GB
 // and refused a GIF that fits.
 {
-  const areas = Array.from({ length: 300 }, () => 1000 * 1000);
+  const rects = Array.from({ length: 300 }, (): StepShape => ({
+    width: 1000,
+    height: 1000,
+    dispose: DISPOSE_NONE,
+  }));
   const keyframes = Math.ceil(300 / 16);
   assert.equal(
-    gifPeakBytes(1000, 1000, areas),
+    gifPeakBytes(1000, 1000, rects),
     300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000 + playbackOverheadBytes(1000, 1000),
     "the peak is what is retained, the player's cache and canvases included",
+  );
+}
+
+// A frame that reverts to the one before keeps a snapshot of its rect when it is
+// a keyframe, for the player's lifetime; the GIF's descriptors say which those
+// are before anything is decompressed.
+{
+  const rects = Array.from({ length: 32 }, (): StepShape => ({
+    width: 100,
+    height: 100,
+    dispose: DISPOSE_PREVIOUS,
+  }));
+  const plain = rects.map((rect): StepShape => ({ ...rect, dispose: DISPOSE_NONE }));
+  assert.equal(
+    gifPeakBytes(1000, 1000, rects) - gifPeakBytes(1000, 1000, plain),
+    // Frames 0 and 16 keep theirs; one more is held while a frame is drawn.
+    3 * 100 * 100 * 4,
+    "revert snapshots are costed",
   );
 }
 
