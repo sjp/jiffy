@@ -33,6 +33,10 @@ read on the release.
 - In ping-pong mode, pressing play on the first or last frame bounces off it
   and plays towards the other end. It used to jump to the opposite end and keep
   going the way it was heading before the pause.
+- A WebP or APNG that was cut short or is slightly damaged plays the frames it
+  still has, as the browser does, and a single frame that won't decode is left
+  blank instead of taking the rest with it. Such files used to fail with
+  "Couldn't load this image" while the page animated them without trouble.
 
 ## [0.4.0] — 2026-09-27
 
