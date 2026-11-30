@@ -2,7 +2,7 @@
 //
 // The interesting behaviour is all scheduling and teardown: one callback per
 // animation frame however many events arrive, capture-phase scroll so nested
-// scrollers count, CSS transitions on the image's chain counting too, and nothing
+// scrollers count, style changes on the image's chain counting too, and nothing
 // firing once the caller has torn down. jsdom has
 // no layout, so we drive the tracker with events rather than real geometry, and
 // pump animation frames by hand so "one per frame" is actually observable.
@@ -195,6 +195,36 @@ function setup(parent: HTMLElement = document.body) {
   host.remove();
 }
 
+/** Let pending MutationObserver records be delivered. */
+const mutationsDelivered = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+// ---- a script writing style or class on the chain repositions ---------------
+// No event fires for a direct write, so the attributes themselves are watched.
+{
+  const card = document.createElement("div");
+  document.body.appendChild(card);
+  const { img, calls, stop } = setup(card);
+
+  img.style.opacity = "1"; // a lazy-loader finishing its fade
+  await mutationsDelivered();
+  flushFrame();
+  assert.equal(calls(), 2, "an inline style write on the img repositions");
+
+  card.classList.add("rotated"); // a gallery turning the container
+  await mutationsDelivered();
+  flushFrame();
+  assert.equal(calls(), 3, "a class change on an ancestor repositions");
+
+  img.setAttribute("alt", "unrelated");
+  card.setAttribute("data-state", "unrelated");
+  await mutationsDelivered();
+  flushFrame();
+  assert.equal(calls(), 3, "other attributes don't reposition");
+
+  stop();
+  card.remove();
+}
+
 // ---- teardown detaches everything ------------------------------------------
 {
   const { img, calls, observer, stop } = setup();
@@ -203,6 +233,8 @@ function setup(parent: HTMLElement = document.body) {
   window.dispatchEvent(new window.Event("scroll"));
   window.dispatchEvent(new window.Event("resize"));
   img.dispatchEvent(new window.Event("transitionend", { bubbles: true }));
+  img.style.opacity = "0.5";
+  await mutationsDelivered();
   flushFrame();
   assert.equal(calls(), 1, "no callback after teardown");
 }

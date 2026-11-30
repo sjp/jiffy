@@ -176,8 +176,9 @@ overlay2.destroy();
 
   // ---- the canvas mirrors the img's opacity, live -------------------------
   assert.equal(overlay3.canvas.style.opacity, "0.25", "the canvas takes the img's opacity");
+  // Nothing scrolls or resizes here: the style write alone has to be noticed.
   styled.style.setProperty("opacity", "1"); // a lazy-loader finishing its fade
-  window.dispatchEvent(new window.Event("scroll"));
+  await new Promise((resolve) => setTimeout(resolve, 0)); // deliver the mutation
   flushFrame();
   assert.equal(overlay3.canvas.style.opacity, "1", "and follows it when the page changes it");
 

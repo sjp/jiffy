@@ -20,6 +20,10 @@ const SCROLL_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 const STYLE_EVENTS = ["transitionrun", "transitionend", "transitioncancel", "animationend"];
 const STYLE_EVENT_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 
+// The attributes a script writes to fade, move or turn an element: its inline
+// style directly, or a class that pulls in rules that do.
+const STYLE_ATTRIBUTES = ["style", "class"];
+
 /**
  * Call `onChange` whenever `img`'s box may have moved, plus once immediately so
  * the caller doesn't need its own initial placement. Returns a teardown that
@@ -84,6 +88,13 @@ export function trackImageBox(img: Element, onChange: () => void): () => void {
     for (const type of STYLE_EVENTS) node.addEventListener(type, onStyleEvent, STYLE_EVENT_OPTS);
   }
 
+  // A script that writes the style or class directly fires no event, so the
+  // same chain's attributes are watched too.
+  const mutationObserver = new MutationObserver(schedule);
+  for (const node of chain) {
+    mutationObserver.observe(node, { attributes: true, attributeFilter: STYLE_ATTRIBUTES });
+  }
+
   return () => {
     stopped = true;
     window.removeEventListener("scroll", schedule, SCROLL_OPTS);
@@ -94,5 +105,6 @@ export function trackImageBox(img: Element, onChange: () => void): () => void {
         node.removeEventListener(type, onStyleEvent, STYLE_EVENT_OPTS);
       }
     }
+    mutationObserver.disconnect();
   };
 }
