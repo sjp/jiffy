@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+# Run one release at a time. Two tags pushed close together would otherwise
+# race, each publishing against the repository at once.
+concurrency: release
+
 jobs:
   release:
     runs-on: ubuntu-latest
