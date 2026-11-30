@@ -6,7 +6,7 @@
 // pulling either into the other's bundle would be wrong.
 
 import type { FrameSourceData } from "./frameSource";
-import type { Frame } from "./types";
+import type { Frame, ImageFormat } from "./types";
 
 /** Sent to the worker: the encoded image bytes, and nothing else. */
 export interface DecodeRequest {
@@ -46,6 +46,7 @@ export type DecodeFailure =
 export type DecodeResponse =
   | {
       ok: true;
+      format: ImageFormat;
       frames: Frame[];
       duration: number;
       /** Declared repeats; see DecodeResult.repeat. `Infinity` clones fine. */

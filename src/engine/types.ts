@@ -267,8 +267,16 @@ export interface Engine {
   subscribe(fn: (s: EngineState) => void): () => void;
 }
 
+/**
+ * The container an animation was decoded from, spelled the way the user sees
+ * it. Each decoder names its own, so the player can say what it is playing.
+ */
+export type ImageFormat = "GIF" | "APNG" | "WebP" | "AVIF";
+
 /** Output of the decode + precompute step. */
 export interface DecodeResult {
+  /** Which decoder produced it. */
+  format: ImageFormat;
   /** Timeline only — one entry per frame, in order. */
   frames: Frame[];
   /** Pixels, addressed by frame index. Owned by the caller; `close()` it. */

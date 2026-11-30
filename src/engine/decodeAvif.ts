@@ -297,7 +297,7 @@ export async function decodeAvif(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     // straight through. A runtime that doesn't report one leaves it undefined,
     // which lands on forever: the common case for an animated AVIF.
     const repeat = typeof track.repetitionCount === "number" ? track.repetitionCount : Infinity;
-    return { frames, source, duration: elapsed, repeat };
+    return { format: "AVIF", frames, source, duration: elapsed, repeat };
   } finally {
     // The source takes ownership of the decoder; close it here only when we
     // never got that far (an error, or a cancelled decode).

@@ -200,5 +200,5 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
   }
 
   const source = await createFrameSource({ width, height, steps, signal });
-  return { frames, source, duration: elapsed, repeat: gif.repeat };
+  return { format: "GIF", frames, source, duration: elapsed, repeat: gif.repeat };
 }

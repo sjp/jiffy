@@ -127,7 +127,9 @@ g.ImageDecoder = FakeImageDecoder;
 
 assert.equal(canDecodeAvif(), true, "ImageDecoder present → can decode");
 
-const { frames, source, duration, repeat } = await decodeAvif(ab(avisMajor));
+const { format, frames, source, duration, repeat } = await decodeAvif(ab(avisMajor));
+
+assert.equal(format, "AVIF", "names its format for the readout");
 
 assert.equal(frames.length, 3, "frame count");
 // A track reporting no repetitionCount at all lands on the looping default.

@@ -299,6 +299,7 @@ export async function decodeInWorker(
     throw abortError();
   }
   return {
+    format: response.format,
     frames: response.frames,
     source: hydrateFrameSource(response.source),
     duration: response.duration,

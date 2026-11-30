@@ -22,6 +22,7 @@ import gifsicleGif from "../test/fixtures/gifsicle-8x8.gif";
 import img2webp from "../test/fixtures/img2webp-8x8.webp";
 import img2webpAlpha from "../test/fixtures/img2webp-alpha-8x8.webp";
 import { decodePng } from "../test/pngDecode.ts";
+import type { ImageFormat } from "./types.ts";
 
 installFakeCanvas();
 
@@ -59,6 +60,8 @@ function expectedPixel(i: number, x: number, y: number): Rgba {
 }
 
 interface Expected {
+  /** What the decoder names the container, for the readout's tooltip. */
+  format: ImageFormat;
   delays: number[];
   repeat: number;
   /** Whether the pixels can be checked (not for WebP; see the header). */
@@ -68,8 +71,9 @@ interface Expected {
 }
 
 async function check(name: string, bytes: Uint8Array, expected: Expected): Promise<void> {
-  const { frames, source, duration, repeat } = await decode(ab(bytes));
+  const { format, frames, source, duration, repeat } = await decode(ab(bytes));
   try {
+    assert.equal(format, expected.format, `${name}: format`);
     assert.deepEqual(
       frames.map((f) => f.delay),
       expected.delays,
@@ -105,8 +109,14 @@ async function check(name: string, bytes: Uint8Array, expected: Expected): Promi
 // ---- GIF ------------------------------------------------------------------
 // gifsicle -O3 writes frames 1-3 as 4×4 patches whose unchanged pixels are
 // transparent; ffmpeg does much the same, with a 256-colour global palette.
-await check("gifsicle", gifsicleGif, { delays: [50, 100, 150, 200], repeat: 2, pixels: true });
+await check("gifsicle", gifsicleGif, {
+  format: "GIF",
+  delays: [50, 100, 150, 200],
+  repeat: 2,
+  pixels: true,
+});
 await check("ffmpeg GIF", ffmpegGif, {
+  format: "GIF",
   delays: [100, 100, 100, 100],
   repeat: Infinity,
   pixels: true,
@@ -119,10 +129,16 @@ await check("ffmpeg GIF", ffmpegGif, {
 // that left the area black, which for an image with no alpha it may think it
 // does, but the spec clears it to transparent and so do browsers: Chromium
 // shows these holes in frames 2 and 3, checked when the fixture was made.
-await check("apngasm", apngasmApng, { delays: [50, 100, 150, 200], repeat: 2, pixels: true });
+await check("apngasm", apngasmApng, {
+  format: "APNG",
+  delays: [50, 100, 150, 200],
+  repeat: 2,
+  pixels: true,
+});
 const inBox = (x: number, y: number, left: number, size: number) =>
   x >= left && x < left + size && y >= left && y < left + size;
 await check("ffmpeg APNG", ffmpegApng, {
+  format: "APNG",
   delays: [100, 100, 100, 100],
   repeat: Infinity,
   pixels: true,
@@ -196,11 +212,13 @@ async function checkWebP(name: string, bytes: Uint8Array, expected: Expected): P
 // img2webp: lossless, then lossy with an alpha channel; both write frames 1-3
 // as patches, and in the lossy one some frames carry ALPH and some don't.
 await checkWebP("img2webp", img2webp, {
+  format: "WebP",
   delays: [50, 100, 150, 200],
   repeat: 2,
   pixels: false,
 });
 await checkWebP("img2webp with alpha", img2webpAlpha, {
+  format: "WebP",
   delays: [50, 100, 150, 200],
   repeat: 2,
   pixels: false,

@@ -369,5 +369,11 @@ export async function decodeApng(bytes: ArrayBuffer, signal?: AbortSignal): Prom
 
   // acTL's num_plays counts whole plays, not repeats: 1 plays exactly once, N
   // plays N times, 0 means forever.
-  return { frames, source, duration: elapsed, repeat: numPlays === 0 ? Infinity : numPlays - 1 };
+  return {
+    format: "APNG",
+    frames,
+    source,
+    duration: elapsed,
+    repeat: numPlays === 0 ? Infinity : numPlays - 1,
+  };
 }

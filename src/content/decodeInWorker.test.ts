@@ -128,6 +128,7 @@ const decodedSource = await buildFrameSource({
 });
 const decodedReply = {
   ok: true,
+  format: "GIF",
   frames: [
     { time: 100, delay: 100 },
     { time: 200, delay: 100 },
@@ -157,6 +158,7 @@ const white: [number, number, number, number] = [255, 255, 255, 255];
   assert.equal(result.frames.length, 2, "frames come through");
   assert.equal(result.duration, 200, "duration comes through");
   assert.equal(result.repeat, 0, "the repeat count comes through");
+  assert.equal(result.format, "GIF", "the format comes through");
   assert.equal(result.source.frameCount, 2, "the source is hydrated from the keyframes");
   assert.equal(worker.terminated, true, "the worker is terminated once it has answered");
 
