@@ -59,7 +59,8 @@ await esbuild.build({
   sourcemap: "inline",
   jsx: "automatic",
   jsxImportSource: "preact",
-  loader: { ".css": "text" },
+  // The encoder-made image fixtures in src/test/fixtures, imported as bytes.
+  loader: { ".css": "text", ".gif": "binary", ".png": "binary", ".webp": "binary" },
   // Runs before anything else in every test bundle; see src/test/quiet.ts.
   inject: [path.join(srcDir, "test/quiet.ts")],
   logLevel: "warning",
