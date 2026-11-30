@@ -13,6 +13,13 @@
 //      also splits out the chunks the player loads on demand (see below).
 // esbuild's `format` is per-build, so this can't be one pass.
 //
+// Nothing is minified, in either build, on purpose. addons.mozilla.org asks for
+// the full source and build instructions with any add-on whose code is minified,
+// and reviews the two against each other on every release. Readable bundles keep
+// the Firefox release a plain upload. Shrinking the Chrome build alone would
+// mean shipping two different bundles of the same code, and the bundle that has
+// real weight is only loaded once the user picks an image anyway.
+//
 //   node scripts/build.mjs --firefox          one-off Firefox build  → dist-firefox/
 //   node scripts/build.mjs --chrome           one-off Chrome build   → dist-chrome/
 //   node scripts/build.mjs --firefox --watch  Firefox dev (rebuild on change)
