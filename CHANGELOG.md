@@ -27,6 +27,9 @@ read on the release.
 - If the player fails partway through starting up, the image comes back as it
   was. It used to stay hidden under a frozen frame with no controls to close
   it, and picking it again stacked a second player on top.
+- Coming back to a tab that was in the background resumes playback where it
+  left off. An image set to play a few times used to jump ahead and keep
+  playing past its count, since the time away counted as a single pass.
 
 ## [0.4.0] — 2026-09-27
 
