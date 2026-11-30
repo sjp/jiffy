@@ -13,11 +13,8 @@
 // spinning up (and parsing the bundle in) a worker per picked image, which is
 // milliseconds against a decode measured in seconds.
 //
-// Everything here falls back to decoding on this thread rather than failing.
-// The decoders for that are loaded only when it happens. The worker is the
-// normal path and carries its own copy of them, so the player bundle leaves them
-// out and `import()`s them on first use (see `decodeHere`). AVIF, which always
-// decodes here, loads its own decoder and nothing else.
+// Everything here falls back to decoding on this thread rather than failing,
+// with the player bundle's own copy of the decoders (see `decodeHere`).
 //
 // There are two ways to get the worker started, tried in that order and never by
 // sniffing the browser:
@@ -244,20 +241,13 @@ function post(worker: Worker, bytes: ArrayBuffer, signal?: AbortSignal): Promise
   });
 }
 
-/**
- * Decode on this thread, loading the decoders first. They are a chunk of their
- * own (see scripts/build.mjs), so a page whose decodes all go to the worker
- * never fetches or parses them.
- */
+/** Decode on this thread. */
 async function decodeHere(bytes: ArrayBuffer, signal?: AbortSignal): Promise<DecodeResult> {
   const { decode } = await import("../engine/decode");
   return decode(bytes, signal);
 }
 
-/**
- * Decode an animated AVIF, which always happens on this thread. Its decoder is
- * loaded on its own, so an AVIF doesn't pull in the GIF, WebP and APNG ones.
- */
+/** Decode an animated AVIF, which always happens on this thread. */
 async function decodeAvifHere(bytes: ArrayBuffer, signal?: AbortSignal): Promise<DecodeResult> {
   const { decodeAvif } = await import("../engine/decodeAvif");
   return decodeAvif(bytes, signal);

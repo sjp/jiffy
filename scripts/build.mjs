@@ -9,8 +9,8 @@
 //   1. the classic scripts (background, content, popup) and the decode worker
 //      as IIFEs;
 //   2. player.js as a real ES module, because the content script pulls it in
-//      with a dynamic `import()` of a web_accessible_resources URL. This pass
-//      also splits out the chunks the player loads on demand (see below).
+//      with a dynamic `import()` of a web_accessible_resources URL. It is one
+//      file, with no split-out chunks (see below).
 // esbuild's `format` is per-build, so this can't be one pass.
 //
 // Nothing is minified, in either build, on purpose. addons.mozilla.org asks for
@@ -147,34 +147,6 @@ const patchPreactInnerHTML = {
   },
 };
 
-// A file the player loads that the manifest doesn't list as web-accessible
-// fails only in a browser, and only once the code path that imports it runs,
-// so the build checks for it instead. Every .js file the player pass writes has
-// to match a `web_accessible_resources` pattern, or the build fails.
-const warCoversOutputsPlugin = {
-  name: "war-covers-outputs",
-  setup(build) {
-    build.onEnd(async (result) => {
-      if (!result.metafile) return;
-      const manifest = JSON.parse(await readFile(manifestSrc, "utf8"));
-      const patterns = manifest.web_accessible_resources.flatMap((entry) => entry.resources);
-      // `*` is the only wildcard the manifests use; everything else is literal.
-      const globToRegExp = (glob) =>
-        new RegExp("^" + glob.split("*").map(RegExp.escape).join(".*") + "$");
-      const allowed = patterns.map(globToRegExp);
-      const missing = Object.keys(result.metafile.outputs)
-        .map((output) => path.relative(outdir, path.resolve(output)))
-        .filter((name) => name.endsWith(".js") && !allowed.some((re) => re.test(name)));
-      if (missing.length > 0) {
-        throw new Error(
-          `${missing.join(", ")} not covered by web_accessible_resources in ` +
-            path.basename(manifestSrc),
-        );
-      }
-    });
-  },
-};
-
 /** Settings shared by both passes. @type {import('esbuild').BuildOptions} */
 const common = {
   outdir,
@@ -216,21 +188,15 @@ const builds = [
   // because the content script reaches it via `import()`, and listed in each
   // manifest's `web_accessible_resources` so that URL loads.
   //
-  // Split, so the decoders the player only needs when a decode can't go to the
-  // worker (and AVIF's, which never does) are chunks it `import()`s on first
-  // use rather than code every pick parses. player.js imports its chunks by
-  // relative URL, so they resolve against player.js's own URL: the same origin
-  // the content script loaded it from (under `use_dynamic_url`, Chrome's
-  // per-session one). That is why the chunks sit in the same
-  // `web_accessible_resources` entry as player.js, matched by `chunk-*.js`.
+  // Not split: the player's own `import()`s of the decoders are bundled into
+  // player.js. Under `use_dynamic_url`, Chrome resolves a split-out chunk's
+  // import against the extension's static ID rather than the per-session URL
+  // player.js was loaded from, and then refuses it as not web-accessible, so
+  // the player never loads at all.
   {
     ...common,
     entryPoints: { player: path.join(root, "src/content/player.ts") },
     format: "esm",
-    splitting: true,
-    chunkNames: "chunk-[hash]",
-    metafile: true,
-    plugins: [...common.plugins, warCoversOutputsPlugin],
   },
 ];
 

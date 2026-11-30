@@ -17,17 +17,11 @@ const war = {
 };
 
 // ---- the resources are the bundles the player path loads ------------------
-// player.js is `import()`ed by src/content/index.ts, and the chunks split off it
-// are imported from player.js itself, relative to its URL, so they must be
-// reachable from the same origin. decode-worker.js is spawned (or fetched, then
-// spawned from a blob) by src/content/decodeInWorker.ts. All of these names come
-// out of scripts/build.mjs, which also checks every chunk it writes matches.
+// player.js is `import()`ed by src/content/index.ts, and decode-worker.js is
+// spawned (or fetched, then spawned from a blob) by
+// src/content/decodeInWorker.ts. Both names come out of scripts/build.mjs.
 for (const [browser, entry] of Object.entries(war)) {
-  assert.deepEqual(
-    entry?.resources,
-    ["player.js", "chunk-*.js", "decode-worker.js"],
-    `${browser} resources`,
-  );
+  assert.deepEqual(entry?.resources, ["player.js", "decode-worker.js"], `${browser} resources`);
 }
 
 // ---- only the schemes the extension can be injected into ------------------

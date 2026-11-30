@@ -4,8 +4,8 @@
 // entry point. The thin content script (./index) is what actually gets injected
 // into every page; it `import()`s this module from `web_accessible_resources`
 // the first time the user picks an image, so a tab that never activates Jiffy
-// never pays for any of it. The decoders normally run in the decode worker, so
-// this bundle loads its own copies only when a decode has to happen on the page's
+// never pays for any of it. The decoders normally run in the decode worker; this
+// bundle carries its own copies for a decode that has to happen on the page's
 // thread (see ./decodeInWorker).
 //
 // Nothing here runs on import beyond wiring the controller: the loader drives it
