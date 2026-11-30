@@ -1,5 +1,6 @@
 // Frame/time readout. Pure presentational: props in, text out — no
 // engine access of its own (<Controls> passes the snapshot fields down).
+import { memo } from "./memo";
 import { formatTime } from "./time";
 
 export interface ReadoutProps {
@@ -28,7 +29,7 @@ function maxTimeChars(durationMs: number): number {
   return max;
 }
 
-export function Readout({ index, frameCount, time, duration }: ReadoutProps) {
+export const Readout = memo(function Readout({ index, frameCount, time, duration }: ReadoutProps) {
   return (
     <span class="readout">
       <span class="num" style={{ minWidth: `${String(frameCount).length}ch` }}>
@@ -46,4 +47,4 @@ export function Readout({ index, frameCount, time, duration }: ReadoutProps) {
       )}
     </span>
   );
-}
+});

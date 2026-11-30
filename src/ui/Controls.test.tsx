@@ -9,7 +9,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 
 import { createEngine, type EngineClock } from "../engine/engine.ts";
-import { Controls } from "./Controls.tsx";
+import { Controls, type FrameActions } from "./Controls.tsx";
 
 // Clock whose scheduled callback never fires: play() flips `playing` but the
 // loop never advances, keeping the test deterministic.
@@ -285,4 +285,42 @@ render(null, gripBox);
 gripBox.remove();
 
 render(null, container);
+
+// ---- only the clock re-renders per frame --------------------------------
+// The engine notifies on every frame. The scrubber and the readout follow it,
+// but the rest of the bar (its buttons, icons and menu rows) has nothing new
+// to show and shouldn't be rebuilt. The export rows are built from
+// `frameActions` on each render of the bar, so counting reads of it counts
+// those renders.
+let barRenders = 0;
+const counted: FrameActions = {
+  get copy() {
+    barRenders++;
+    return () => {};
+  },
+  save: () => {},
+};
+const perFrame = document.createElement("div");
+document.body.appendChild(perFrame);
+engine.seekToIndex(0);
+await act(() => render(<Controls engine={engine} frameActions={counted} />, perFrame));
+const rendersAtStart = barRenders;
+const slider = perFrame.querySelector<HTMLInputElement>("input[type=range]")!;
+const frameText = () =>
+  (perFrame.querySelector(".readout")?.textContent ?? "").replace(/\s+/g, " ");
+
+for (const t of [50, 120, 180, 250]) await act(() => engine.seekToTime(t));
+assert.equal(slider.value, "250", "the scrubber follows the clock");
+assert.match(frameText(), /3 \/ 3/, "the readout follows the clock");
+assert.equal(barRenders, rendersAtStart, "the rest of the bar doesn't re-render per frame");
+
+// What the bar does draw still updates: the play button follows `playing`.
+await act(() => engine.play());
+const playButton = perFrame.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+assert.equal(playButton.getAttribute("aria-label"), "Pause", "the play button follows playing");
+await act(() => engine.pause());
+assert.equal(playButton.getAttribute("aria-label"), "Play");
+
+render(null, perFrame);
+perFrame.remove();
 console.log("Controls.test: OK");

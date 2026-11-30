@@ -1,9 +1,15 @@
-// <Controls> — the control bar and the ONLY component that talks to the engine.
-// It subscribes via useEngineState and dispatches engine commands; children
-// (Scrubber, Readout) are pure props+callbacks.
-import { useEffect, useRef, useState } from "preact/hooks";
+// <Controls> — the control bar. This module is the ONLY place that talks to the
+// engine: it subscribes and dispatches engine commands; the children it hands
+// state to (Scrubber, Readout, SettingsMenu) are pure props+callbacks.
+//
+// The engine notifies on every frame, but only the scrubber and the readout
+// show anything that changes that often. So the bar itself subscribes to the
+// few fields it draws (playing, frame count) and the per-frame clock goes to
+// <Position> alone; with several players running, each frame re-renders two
+// small components instead of the whole bar, its menu rows and its icons.
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
-import type { Engine } from "../engine/types";
+import type { Engine, EngineState } from "../engine/types";
 import {
   CloseIcon,
   CogIcon,
@@ -16,13 +22,14 @@ import {
   StepForwardIcon,
 } from "./icons";
 import { handleControlKey } from "./keymap";
+import { memo } from "./memo";
 import { Readout } from "./Readout";
 import { Scrubber } from "./Scrubber";
 import { applySettings, changeSetting, initialSettings, SETTINGS_CONFIG } from "./settings";
 import type { Settings } from "./settings";
 import type { MenuAction } from "./SettingsMenu";
 import { SettingsMenu } from "./SettingsMenu";
-import { useEngineState } from "./useEngineState";
+import { useEngineSelector, useEngineState } from "./useEngineState";
 
 /**
  * Getting the frame on screen out of the player. Both take the frame index so
@@ -78,15 +85,53 @@ const NUDGE_KEYS: Record<string, { x: number; y: number }> = {
   ArrowDown: { x: 0, y: 1 },
 };
 
-const useScrubResume = () => {
-  const ref = useRef(false);
-  return {
-    save: (playing: boolean) => {
-      ref.current = playing;
-    },
-    saved: () => ref.current,
-  };
-};
+/** The fields the bar itself draws. Everything per-frame is left to <Position>. */
+interface BarState {
+  playing: boolean;
+  frameCount: number;
+}
+const selectBar = ({ playing, frameCount }: EngineState): BarState => ({ playing, frameCount });
+const sameBar = (a: BarState, b: BarState): boolean =>
+  a.playing === b.playing && a.frameCount === b.frameCount;
+
+/**
+ * The scrubber and the readout: the part of the bar that follows the clock, and
+ * so the only part that re-renders every frame.
+ */
+const Position = memo(function Position({ engine }: { engine: Engine }) {
+  const { index, frameCount, currentTime, duration } = useEngineState(engine);
+
+  // Stable across frames, so the memoised Scrubber isn't handed new callbacks
+  // every render. Whether playback was running when a scrub began is kept here
+  // too, to resume on release.
+  const scrub = useMemo(() => {
+    let resume = false;
+    return {
+      seek: (t: number) => engine.seekToTime(t),
+      start: () => {
+        // Read live state (avoids stale closure) and pause while dragging.
+        resume = engine.state.playing;
+        engine.pause();
+      },
+      end: () => {
+        if (resume) engine.play();
+      },
+    };
+  }, [engine]);
+
+  return (
+    <>
+      <Scrubber
+        time={currentTime}
+        duration={duration}
+        onSeek={scrub.seek}
+        onScrubStart={scrub.start}
+        onScrubEnd={scrub.end}
+      />
+      <Readout index={index} frameCount={frameCount} time={currentTime} duration={duration} />
+    </>
+  );
+});
 
 /** Top-level controls bar. */
 export function Controls({
@@ -97,15 +142,12 @@ export function Controls({
   onClose,
   frameActions,
 }: ControlsProps) {
-  const { playing, index, frameCount, currentTime, duration } = useEngineState(engine);
+  const { playing, frameCount } = useEngineSelector(engine, selectBar, sameBar);
 
   // With a single frame there's nothing to play or step through. At the ends we
   // let the engine clamp rather than disabling the buttons, so they don't
   // flicker disabled on every loop during playback.
   const steppable = frameCount > 1;
-
-  // Remember whether playback was running when a scrub began, to resume on release.
-  const scrubResume = useScrubResume();
 
   // Playback settings. Held locally (not persisted) and seeded from the source
   // (via the engine) so they reset to the source's own defaults every time the
@@ -164,9 +206,10 @@ export function Controls({
 
   // Export rows for the menu. The action runs BEFORE the menu closes so the
   // clipboard write starts inside this click, while its user activation is
-  // still live (see content/exportFrame).
+  // still live (see content/exportFrame). The bar doesn't re-render per frame,
+  // so the frame on screen is read from the engine when the row is picked.
   const runAction = (action: (index: number) => void) => (): void => {
-    action(index);
+    action(engine.state.index);
     closeMenu();
   };
   const menuActions: MenuAction[] = frameActions
@@ -274,21 +317,7 @@ export function Controls({
         <StepForwardIcon />
       </button>
 
-      <Scrubber
-        time={currentTime}
-        duration={duration}
-        onSeek={(t) => engine.seekToTime(t)}
-        onScrubStart={() => {
-          // Read live state (avoids stale closure) and pause while dragging.
-          scrubResume.save(engine.state.playing);
-          engine.pause();
-        }}
-        onScrubEnd={() => {
-          if (scrubResume.saved()) engine.play();
-        }}
-      />
-
-      <Readout index={index} frameCount={frameCount} time={currentTime} duration={duration} />
+      <Position engine={engine} />
 
       <div class="settings" ref={settingsRef}>
         <button

@@ -4,6 +4,7 @@
 // stays exact via the buttons. Pure/presentational: props + callbacks only.
 import { useRef } from "preact/hooks";
 
+import { memo } from "./memo";
 import { formatTime } from "./time";
 
 export interface ScrubberProps {
@@ -19,7 +20,13 @@ export interface ScrubberProps {
   onScrubEnd?: () => void;
 }
 
-export function Scrubber({ time, duration, onSeek, onScrubStart, onScrubEnd }: ScrubberProps) {
+export const Scrubber = memo(function Scrubber({
+  time,
+  duration,
+  onSeek,
+  onScrubStart,
+  onScrubEnd,
+}: ScrubberProps) {
   // A release outside the input doesn't always send it a `pointerup`, which
   // would leave playback paused after the drag. Capturing the pointer routes
   // the release here wherever it lands, and `lostpointercapture` / `change`
@@ -64,4 +71,4 @@ export function Scrubber({ time, duration, onSeek, onScrubStart, onScrubEnd }: S
       onChange={end}
     />
   );
-}
+});
