@@ -420,4 +420,105 @@ ctrl.teardownAll();
   document.body.replaceChildren();
 }
 
+// ---- a throw while mounting undoes the steps that already ran -------------
+// The overlay hides the <img> as soon as it is created. If mounting the controls
+// then throws, the overlay must come down again (restoring the image) and the
+// frame source must be closed; otherwise the page's image stays hidden under a
+// frozen canvas with no ✕, and with nothing registered a re-pick would stack a
+// second overlay on top.
+{
+  const statuses: string[] = [];
+  let created = 0;
+  let destroyedHere = 0;
+  let closedHere = 0;
+  let failMount = true;
+  const mountFailDeps = {
+    fetchBytes: async () => new ArrayBuffer(8),
+    decode: async () => ({
+      frames: [
+        { time: 100, delay: 100 },
+        { time: 200, delay: 100 },
+      ],
+      source: {
+        width: 4,
+        height: 4,
+        frameCount: 2,
+        withBitmap: () => undefined,
+        close: () => closedHere++,
+      },
+      duration: 200,
+      repeat: Infinity,
+    }),
+    createEngine: () => ({
+      setLoop: () => {},
+      setRepeat: () => {},
+      setSpeed: () => {},
+      setReverse: () => {},
+      setPingPong: () => {},
+    }),
+    createOverlay: () => {
+      created++;
+      return { canvas: document.createElement("canvas"), destroy: () => destroyedHere++ };
+    },
+    mountControls: () => {
+      if (failMount) throw new Error("render failed");
+      return () => {};
+    },
+  } as never;
+  const mountCtrl = createController(mountFailDeps);
+  const img = imgWith("http://x/mount-fails.gif");
+  document.body.appendChild(img);
+  await mountCtrl.processImage(img, (s) => statuses.push(s));
+
+  assert.deepEqual(statuses, ["loading", "error"], "a failed mount reports an error");
+  assert.equal(destroyedHere, 1, "the overlay is destroyed when the controls fail to mount");
+  assert.equal(closedHere, 1, "the frame source is closed when the controls fail to mount");
+  assert.equal(mountCtrl.instances.size, 0, "a failed mount registers no instance");
+
+  // The image can be picked again, into a single fresh player.
+  failMount = false;
+  await mountCtrl.processImage(img);
+  assert.equal(created, 2, "a re-pick after a failed mount builds one new overlay");
+  assert.equal(mountCtrl.instances.size, 1, "a re-pick after a failed mount registers");
+  mountCtrl.teardownAll();
+  document.body.replaceChildren();
+}
+
+// ---- a throw from the engine still closes the frame source ----------------
+{
+  let closedHere = 0;
+  let created = 0;
+  const engineFailDeps = {
+    fetchBytes: async () => new ArrayBuffer(8),
+    decode: async () => ({
+      frames: [
+        { time: 100, delay: 100 },
+        { time: 200, delay: 100 },
+      ],
+      source: {
+        width: 4,
+        height: 4,
+        frameCount: 2,
+        withBitmap: () => undefined,
+        close: () => closedHere++,
+      },
+      duration: 200,
+      repeat: Infinity,
+    }),
+    createEngine: () => {
+      throw new Error("engine failed");
+    },
+    createOverlay: () => {
+      created++;
+      return { canvas: document.createElement("canvas"), destroy: () => {} };
+    },
+    mountControls: () => () => {},
+  } as never;
+  const engineCtrl = createController(engineFailDeps);
+  await engineCtrl.processImage(imgWith("http://x/engine-fails.gif"));
+  assert.equal(closedHere, 1, "the frame source is closed when the engine fails");
+  assert.equal(created, 0, "no overlay is created when the engine fails");
+  assert.equal(engineCtrl.instances.size, 0, "a failed engine registers no instance");
+}
+
 console.log("content-controller.test: OK");

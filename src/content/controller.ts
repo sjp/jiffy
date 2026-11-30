@@ -160,29 +160,46 @@ export function createController(deps: PipelineDeps): Controller {
         return;
       }
 
-      const engine = deps.createEngine(frames, duration);
-      // Seed the repeat count from the image so playback matches how it normally
-      // plays: a one-shot GIF starts with looping off, and one that says "play 3
-      // times" stops after the third. The Loop toggle, whose default reads back
-      // as "does it repeat at all", overrides it either way.
-      engine.setRepeat(repeat);
-      const overlay = deps.createOverlay(img, engine, source);
-      // The controls export frames straight out of the source that feeds the
-      // overlay, so a saved frame is exactly the one on screen — and the image's
-      // URL is what names the file.
-      const teardownControls = deps.mountControls(
-        img,
-        engine,
-        () => teardown(img),
-        createFrameExport(source, url),
-      );
-      instances.set(img, {
-        engine,
-        overlay,
-        teardownControls,
-        source,
-        stopSourceWatch: watchSource(img, url),
-      });
+      // Mounting takes several steps, and any of them can throw. Each step that
+      // succeeds pushes its own undo; until the instance is registered, a throw
+      // runs them in reverse. Without this, a throw after the overlay is up
+      // would leave the <img> hidden under a frozen canvas with no controls to
+      // close it, keep the frame source's bitmaps alive, and — because nothing
+      // was registered — leave teardown() with no way to reach any of it.
+      const undo: Array<() => void> = [() => source.close()];
+      try {
+        const engine = deps.createEngine(frames, duration);
+        // Seed the repeat count from the image so playback matches how it
+        // normally plays: a one-shot GIF starts with looping off, and one that
+        // says "play 3 times" stops after the third. The Loop toggle, whose
+        // default reads back as "does it repeat at all", overrides it either way.
+        engine.setRepeat(repeat);
+        const overlay = deps.createOverlay(img, engine, source);
+        undo.push(() => overlay.destroy());
+        // The controls export frames straight out of the source that feeds the
+        // overlay, so a saved frame is exactly the one on screen — and the
+        // image's URL is what names the file.
+        const teardownControls = deps.mountControls(
+          img,
+          engine,
+          () => teardown(img),
+          createFrameExport(source, url),
+        );
+        undo.push(teardownControls);
+        const stopSourceWatch = watchSource(img, url);
+        undo.push(stopSourceWatch);
+        instances.set(img, { engine, overlay, teardownControls, source, stopSourceWatch });
+        undo.length = 0; // registered: teardown() owns the cleanup from here
+      } finally {
+        for (let i = undo.length - 1; i >= 0; i--) {
+          try {
+            undo[i]!();
+          } catch (cleanupErr) {
+            // Keep unwinding: one failed cleanup must not strand the rest.
+            console.debug("[jiffy] cleanup failed", cleanupErr);
+          }
+        }
+      }
       ensureWatching(); // first live player → start watching for DOM removals
       onStatus?.("ready");
     } catch (err) {
