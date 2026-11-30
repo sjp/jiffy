@@ -29,6 +29,7 @@
 // don't care, while the worker decode path runs the build off the main thread
 // and hydrates the result on it (see src/content/decodeInWorker.ts).
 
+import { createCachedSource } from "./cachedSource";
 import { throwIfAborted } from "./types";
 
 /**
@@ -37,9 +38,6 @@ import { throwIfAborted } from "./types";
  * (sub-millisecond for a typical patch).
  */
 export const KEYFRAME_INTERVAL = 16;
-
-/** Recomposited frames kept around, so scrubbing over a region doesn't re-replay. */
-const CACHE_SIZE = 8;
 
 /** How to treat this frame's rect once the frame has been shown. */
 export const DISPOSE_NONE = 0;
@@ -383,8 +381,6 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
   const { ctx } = compositor;
 
   const keyframes = new Map<number, Keyframe>(data.keyframes.map((kf) => [kf.index, kf]));
-  const cache = new Map<number, ImageBitmap>(); // insertion-ordered → LRU
-  let closed = false;
 
   /** Put the work canvas back to the state right after keyframe `key` was drawn. */
   const restoreKeyframe = (key: number): void => {
@@ -416,74 +412,31 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
     }
   };
 
-  const remember = (i: number, bitmap: ImageBitmap): void => {
-    cache.set(i, bitmap);
-    while (cache.size > CACHE_SIZE) {
-      const oldest = cache.keys().next().value as number;
-      cache.get(oldest)!.close();
-      cache.delete(oldest);
-    }
-  };
-
-  // Every render shares the one work canvas, so they must not interleave.
-  // Chaining them onto a queue keeps a burst of seeks correct (and in order)
-  // without any locking.
-  let queue: Promise<unknown> = Promise.resolve();
-
-  const render = (i: number): Promise<ImageBitmap> => {
-    const result = queue.then(async () => {
-      if (closed) throw new Error("frameSource: closed");
-      // The queue may have produced it while we were waiting our turn.
-      const hit = cache.get(i);
-      if (hit) return hit;
-      await advanceTo(i);
-      const bitmap = await createImageBitmap(compositor.canvas);
-      if (closed) {
-        bitmap.close();
-        throw new Error("frameSource: closed");
-      }
-      remember(i, bitmap);
-      return bitmap;
-    });
-    // The queue must survive a rejection, or one failure stalls every later frame.
-    queue = result.catch(() => {});
-    return result;
-  };
-
-  return {
+  const base = createCachedSource({
     width,
     height,
     frameCount: steps.length,
-    getBitmap(index: number): ImageBitmap | Promise<ImageBitmap> {
-      const i = Math.min(Math.max(Math.trunc(index), 0), steps.length - 1);
-      const kf = keyframes.get(i);
-      if (kf) return kf.bitmap;
-      const hit = cache.get(i);
-      if (hit) {
-        cache.delete(i); // re-insert → most recently used
-        cache.set(i, hit);
-        return hit;
-      }
-      return render(i);
+    canvas: compositor.canvas,
+    produce: advanceTo,
+    resident: (i) => keyframes.get(i)?.bitmap,
+    onClose: () => {
+      for (const kf of keyframes.values()) kf.bitmap.close();
+      keyframes.clear();
     },
+    closedMessage: "frameSource: closed",
+  });
+
+  return {
+    ...base,
     detach(): FrameSourceData {
       // The keyframes are about to belong to someone else (another thread), so
       // stop being a source: refuse further renders and drop everything that
       // isn't being handed over. The replay cache is discarded rather than
       // moved — it's reproducible from the keyframes.
-      closed = true;
       const detached = [...keyframes.values()];
       keyframes.clear();
-      for (const bitmap of cache.values()) bitmap.close();
-      cache.clear();
+      base.close();
       return { width, height, steps, keyframeInterval, keyframes: detached };
-    },
-    close(): void {
-      closed = true;
-      for (const kf of keyframes.values()) kf.bitmap.close();
-      keyframes.clear();
-      for (const bitmap of cache.values()) bitmap.close();
-      cache.clear();
     },
   };
 }
