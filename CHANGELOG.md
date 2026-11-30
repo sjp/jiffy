@@ -20,6 +20,10 @@ read on the release.
   says. Because the original image is hidden under the player, the click used to
   miss it: pick mode ended, the player stayed up, and a link around the image
   was followed.
+- Playback follows the image when the page fades, rotates or scales it without
+  scrolling, such as a lazy-loader fading the image in after it loads or a
+  gallery turning it with a CSS transition. The player used to stay at the
+  opacity and angle it started with until the page was scrolled.
 
 ## [0.4.0] — 2026-09-27
 
