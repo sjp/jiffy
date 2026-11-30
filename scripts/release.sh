@@ -17,6 +17,32 @@ if ! [[ "$CLEAN_VERSION" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
   exit 1
 fi
 
+# Only release a clean, up-to-date master, and check before touching anything.
+# The release commit is made from whatever is checked out and HEAD is pushed, so
+# a dirty tree would put stray changes in it and another branch would publish
+# commits that never reached master. Untracked files are left alone: nothing
+# below adds them.
+if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "Working tree has uncommitted changes. Commit or stash them first."
+  exit 1
+fi
+
+BRANCH="$(git rev-parse --abbrev-ref HEAD)"
+if [[ "$BRANCH" != master ]]; then
+  echo "On '$BRANCH', not master. Releases are cut from master."
+  exit 1
+fi
+
+if ! git fetch --quiet origin master; then
+  echo "Could not fetch master from origin."
+  exit 1
+fi
+
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/master)" ]]; then
+  echo "master is not the same commit as origin/master. Pull or push first."
+  exit 1
+fi
+
 TAG="release/$CLEAN_VERSION"
 
 if git rev-parse "$TAG" >/dev/null 2>&1; then
