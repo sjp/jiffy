@@ -40,6 +40,8 @@ read on the release.
 - The time readout goes from `59.9s` straight to `1:00`. Just under a minute
   it used to show `60.0s` first, and the wider text nudged the buttons beside
   it.
+- Letting go of the seek bar with the pointer off it resumes playback. Released
+  away from the bar, playback could stay paused.
 
 ## [0.4.0] — 2026-09-27
 

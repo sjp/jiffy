@@ -57,6 +57,31 @@ await act(() => void range.dispatchEvent(ev("pointerdown")));
 assert.equal(starts, 1, "pointerdown → onScrubStart");
 await act(() => void range.dispatchEvent(ev("pointerup")));
 assert.equal(ends, 1, "pointerup → onScrubEnd");
+// The release also brings `lostpointercapture` and `change`; the drag is over.
+await act(() => void range.dispatchEvent(ev("lostpointercapture")));
+await act(() => void range.dispatchEvent(ev("change")));
+assert.equal(ends, 1, "one release ends the drag once");
+
+// Released outside the input: no `pointerup` reaches it, but losing the
+// pointer capture still ends the drag.
+await act(() => void range.dispatchEvent(ev("pointerdown")));
+assert.equal(starts, 2, "second drag starts");
+await act(() => void range.dispatchEvent(ev("lostpointercapture")));
+assert.equal(ends, 2, "lostpointercapture → onScrubEnd");
+
+// A keyboard change with no drag in progress is not a drag end.
+await act(() => void range.dispatchEvent(ev("change")));
+assert.equal(ends, 2, "change outside a drag does nothing");
+
+// Capture is requested on the input, so the release comes back to it.
+let captured: number | undefined;
+range.setPointerCapture = (id: number) => void (captured = id);
+const down = new window.Event("pointerdown", { bubbles: true }) as Event & { pointerId: number };
+Object.defineProperty(down, "pointerId", { value: 7 });
+await act(() => void range.dispatchEvent(down));
+assert.equal(captured, 7, "pointerdown captures the pointer");
+await act(() => void range.dispatchEvent(ev("pointerup")));
+assert.equal(ends, 3, "and its release ends the drag");
 
 render(null, a);
 
@@ -92,6 +117,13 @@ assert.equal(engine.state.index, 1, "time 150 maps to frame 2");
 
 await act(() => void slider.dispatchEvent(ev("pointerup")));
 assert.equal(engine.state.playing, true, "resumes playback after release");
+
+// Released outside the slider: only the capture loss arrives, and playback
+// must still resume.
+await act(() => void slider.dispatchEvent(ev("pointerdown")));
+assert.equal(engine.state.playing, false, "pauses on the second drag");
+await act(() => void slider.dispatchEvent(ev("lostpointercapture")));
+assert.equal(engine.state.playing, true, "resumes when the capture is lost");
 
 render(null, b);
 console.log("Scrubber.test: OK");
