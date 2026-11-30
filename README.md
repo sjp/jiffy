@@ -109,6 +109,24 @@ GIFs on the page or get in the way when you're typing in a text box.
   reverse playback, the backward half of ping-pong, stepping back (`←`) and
   scrubbing backwards can stutter or crawl, worst on long clips. Jiffy keeps
   the last few frames shown, so a short step back and forth stays quick.
+- **Images turned in 3D get an upright player.** When a page rotates, skews or
+  scales an image in 2D, the player is turned and sized to match it. A 3D
+  transform or a perspective can't be matched that way, so the player covers
+  the rectangle the image takes up on screen instead, upright, and won't line
+  up with the tilted image.
+- **Strict pages decode on the main thread.** Jiffy normally decodes an image
+  in a background worker. In Chrome, a page whose Content Security Policy
+  doesn't allow `blob:` workers stops that worker from starting, so Jiffy
+  decodes on the page itself instead. The player works and looks the same once
+  it's up, but a large animation can make the page stutter or freeze for a
+  moment while it loads.
+- **Images inside closed shadow roots can't be picked.** Some sites build parts
+  of the page as components whose insides are hidden from the rest of the page.
+  Jiffy looks inside the open kind, but not the closed kind, so clicking an
+  image inside a closed one doesn't pick it.
+- **A still image opened on its own has nothing to play.** Open a static PNG,
+  WebP or AVIF directly and click the toolbar button, and Jiffy reports "Not an
+  animated image" instead of entering pick mode.
 
 ## Permissions
 
