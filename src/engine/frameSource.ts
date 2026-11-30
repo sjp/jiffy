@@ -225,6 +225,19 @@ export interface FrameSourceData {
   keyframes: Keyframe[];
 }
 
+/**
+ * A DISPOSE_PREVIOUS snapshot as plain data. An `ImageData` can only be copied
+ * between threads, but the buffer under `pixels` can be transferred, so the
+ * snapshot travels in this form and the playback half turns it back into an
+ * `ImageData` (see `hydrateFrameSource`).
+ */
+export interface RestoreSnapshot {
+  width: number;
+  height: number;
+  /** RGBA, `width`×`height`, as `getImageData` returned it. */
+  pixels: Uint8ClampedArray;
+}
+
 /** A retained, fully composited frame plus what its own disposal needs. */
 export interface Keyframe {
   index: number;
@@ -236,7 +249,7 @@ export interface Keyframe {
    * replay *starting* just after this frame would otherwise have no way to
    * undo it.
    */
-  restore: ImageData | null;
+  restore: RestoreSnapshot | null;
 }
 
 /**
@@ -245,14 +258,19 @@ export interface Keyframe {
  * patches' pixel buffers, which together are the hundreds of MB a long
  * animation holds.
  *
+ * The DISPOSE_PREVIOUS keyframes' snapshots move too, as plain pixel buffers,
+ * so both threads don't hold a copy of each while the message is in flight.
+ *
  * De-duplicated because frames of a GIF that share a colour table share one
  * palette array, and naming the same buffer twice in a transfer list is a
- * DataCloneError. `restore` is left to be copied: an ImageData can't be
- * transferred, and only DISPOSE_PREVIOUS keyframes have one.
+ * DataCloneError.
  */
 export function frameSourceTransferables(data: FrameSourceData): Transferable[] {
   const transfer = new Set<Transferable>();
-  for (const kf of data.keyframes) transfer.add(kf.bitmap);
+  for (const kf of data.keyframes) {
+    transfer.add(kf.bitmap);
+    if (kf.restore) transfer.add(kf.restore.pixels.buffer as ArrayBuffer);
+  }
   for (const step of data.steps) {
     const patch = step.patch;
     if (patch?.kind === "indexed") {
@@ -425,6 +443,21 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
   return compositor;
 }
 
+/** A snapshot as plain data, sharing its pixels rather than copying them. */
+const toRestore = (image: ImageData | null): RestoreSnapshot | null =>
+  image && { width: image.width, height: image.height, pixels: image.data };
+
+/**
+ * A snapshot back as an `ImageData` drawn with `ctx`, which `putImageData`
+ * needs. Created by the canvas, and written through `unwrapXray`, for the same
+ * Firefox content-script reason as the staged patches.
+ */
+function toImageData(ctx: OffscreenCanvasRenderingContext2D, restore: RestoreSnapshot): ImageData {
+  const image = ctx.createImageData(restore.width, restore.height);
+  unwrapXray(image.data).set(restore.pixels);
+  return image;
+}
+
 /**
  * Composite `steps` once from a clean canvas, keeping every
  * `keyframeInterval`-th result. This is the expensive half — the palette
@@ -451,7 +484,8 @@ export async function buildFrameSource(opts: FrameSourceOptions): Promise<FrameS
         keyframes.push({
           index: i,
           bitmap: await createImageBitmap(compositor.canvas),
-          restore: steps[i]!.dispose === DISPOSE_PREVIOUS ? compositor.restoreSnapshot : null,
+          restore:
+            steps[i]!.dispose === DISPOSE_PREVIOUS ? toRestore(compositor.restoreSnapshot) : null,
         });
       }
     }
@@ -477,7 +511,20 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
   const compositor = createCompositor(width, height, steps);
   const { ctx } = compositor;
 
-  const keyframes = new Map<number, Keyframe>(data.keyframes.map((kf) => [kf.index, kf]));
+  const keyframes = new Map<number, Keyframe>();
+  /** Each reverting keyframe's snapshot, ready for `putImageData`. */
+  const restores = new Map<number, ImageData>();
+  for (const kf of data.keyframes) {
+    if (kf.restore) {
+      const image = toImageData(ctx, kf.restore);
+      restores.set(kf.index, image);
+      // Keep the keyframe pointing at the ImageData's own pixels, so the
+      // snapshot is held once and `detach` still hands it over as plain data.
+      keyframes.set(kf.index, { ...kf, restore: toRestore(image) });
+    } else {
+      keyframes.set(kf.index, kf);
+    }
+  }
 
   /** Put the work canvas back to the state right after keyframe `key` was drawn. */
   const restoreKeyframe = (key: number): void => {
@@ -485,7 +532,7 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
     ctx.clearRect(0, 0, width, height);
     ctx.drawImage(kf.bitmap, 0, 0);
     compositor.cursor = key;
-    compositor.restoreSnapshot = kf.restore;
+    compositor.restoreSnapshot = restores.get(key) ?? null;
   };
 
   /** Bring the work canvas to frame `i`, replaying as few steps as possible. */
@@ -519,6 +566,7 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
     onClose: () => {
       for (const kf of keyframes.values()) kf.bitmap.close();
       keyframes.clear();
+      restores.clear();
     },
     closedMessage: "frameSource: closed",
   });

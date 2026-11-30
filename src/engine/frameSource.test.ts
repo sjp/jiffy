@@ -30,6 +30,8 @@ const {
   buildFrameSource,
   closeFrameSourceData,
   createFrameSource,
+  frameSourceTransferables,
+  hydrateFrameSource,
   createBitmapSource,
   keyframeCount,
   nonPatchBytes,
@@ -458,8 +460,32 @@ assert.ok(
   });
   const restore = data.keyframes[1]!.restore!;
   assert.deepEqual([restore.width, restore.height], [2, 1], "the snapshot is the frame's rect");
-  assert.deepEqual([...restore.data], [...RED, ...RED], "holding what was under it");
-  closeFrameSourceData(data);
+  assert.deepEqual([...restore.pixels], [...RED, ...RED], "holding what was under it");
+
+  // The snapshot crosses to the playback thread as a transferred buffer rather
+  // than a copy, and playback rebuilds what it needs from that.
+  assert.ok(
+    frameSourceTransferables(data).includes(restore.pixels.buffer as ArrayBuffer),
+    "the snapshot's pixels are transferred",
+  );
+  const moved = structuredClone(restore, { transfer: [restore.pixels.buffer as ArrayBuffer] });
+  assert.equal(restore.pixels.byteLength, 0, "the sender no longer holds the snapshot");
+  const hydrated = hydrateFrameSource({
+    ...data,
+    keyframes: data.keyframes.map((kf) => (kf.index === 2 ? { ...kf, restore: moved } : kf)),
+  });
+  const reverted = await copyFrame(hydrated, 3);
+  for (let x = 0; x < 4; x++) {
+    assert.deepEqual(pixelAt(reverted, x, 0), RED, `a moved snapshot reverts pixel ${x}`);
+  }
+  // Handed on again, it is still plain data holding the same pixels.
+  const again = hydrated.detach!();
+  assert.deepEqual(
+    [...again.keyframes[1]!.restore!.pixels],
+    [...RED, ...RED],
+    "a detached source hands its snapshot on",
+  );
+  closeFrameSourceData(again);
 
   // Interval 2 replays frame 3 from the stored snapshot; interval 4 replays
   // frames 1-3 from frame 0, taking its snapshots as it goes.
