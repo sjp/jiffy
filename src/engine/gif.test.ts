@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 
 import { frameBytes, gifFile, lzwEncode, rng, subBlocks } from "../test/gifEncoder.ts";
+import { GIF } from "../test/gifFixture.ts";
 import { decodeGifImage, parseGif, type GifImage } from "./gif.ts";
 
 /** Random palette indices below `colors`. */
@@ -398,6 +399,37 @@ const roundTrip = (frame: Parameters<typeof frameBytes>[0]) => {
   }
   assert.equal(parseGif(whole.subarray(0, second + 18)).images.length, 2, "data started");
   assert.throws(() => parseGif(whole.subarray(0, 12)), "a truncated header throws");
+}
+
+// The shared two-frame fixture cut off at every byte: only a header too short
+// to read throws. Past it, an image is kept once its pixel data has started,
+// and its pixels are right once the one data byte holding them has arrived.
+{
+  const HEADER_END = 13; // "GIF89a" + logical screen descriptor
+  const IMAGE_0_DATA = 39; // past GCT, GCE, descriptor, LZW code size and block length
+  const IMAGE_0_END = 40; // its one LZW data byte
+  const IMAGE_1_DATA = 62;
+  const IMAGE_1_END = 63;
+  assert.equal(GIF[IMAGE_0_DATA - 12], 0x2c, "fixture: image 0's descriptor where expected");
+  assert.equal(GIF[IMAGE_1_DATA - 12], 0x2c, "fixture: image 1's descriptor where expected");
+
+  for (let cut = 0; cut <= GIF.length; cut++) {
+    const bytes = GIF.subarray(0, cut);
+    if (cut < HEADER_END) {
+      assert.throws(() => parseGif(bytes), /truncated/, `cut at ${cut} bytes throws`);
+      continue;
+    }
+    const gif = parseGif(bytes);
+    const wanted = cut >= IMAGE_1_DATA ? 2 : cut >= IMAGE_0_DATA ? 1 : 0;
+    assert.equal(gif.images.length, wanted, `cut at ${cut} bytes keeps ${wanted} image(s)`);
+    const decoded = gif.images.map((image) => [...decodeGifImage(bytes, image)]);
+    for (const [i, pixels] of decoded.entries()) {
+      assert.equal(pixels.length, 2, `cut at ${cut} bytes: image ${i} has all its pixels`);
+      assert.equal(gif.images[i]!.delay, 100, `cut at ${cut} bytes: image ${i} keeps its delay`);
+    }
+    if (cut >= IMAGE_0_END) assert.deepEqual(decoded[0], [0, 1], `cut at ${cut}: image 0 whole`);
+    if (cut >= IMAGE_1_END) assert.deepEqual(decoded[1], [1, 0], `cut at ${cut}: image 1 whole`);
+  }
 }
 
 // ---- the same pixels as the previous decoder -----------------------------
