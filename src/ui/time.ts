@@ -4,9 +4,11 @@
 
 /** Format milliseconds as `1.2s` under a minute, else `m:ss`. */
 export function formatTime(ms: number): string {
-  const totalSeconds = ms / 1000;
-  if (totalSeconds < 60) return `${totalSeconds.toFixed(1)}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = Math.floor(totalSeconds % 60);
+  // Round to tenths before picking the format: deciding on the raw value lets
+  // 59.95s–59.99s through as sub-minute, where it then rounds up to `60.0s`.
+  const tenths = Math.round(ms / 100) / 10;
+  if (tenths < 60) return `${tenths.toFixed(1)}s`;
+  const minutes = Math.floor(tenths / 60);
+  const seconds = Math.floor(tenths % 60);
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }

@@ -37,6 +37,9 @@ read on the release.
   still has, as the browser does, and a single frame that won't decode is left
   blank instead of taking the rest with it. Such files used to fail with
   "Couldn't load this image" while the page animated them without trouble.
+- The time readout goes from `59.9s` straight to `1:00`. Just under a minute
+  it used to show `60.0s` first, and the wider text nudged the buttons beside
+  it.
 
 ## [0.4.0] — 2026-09-27
 

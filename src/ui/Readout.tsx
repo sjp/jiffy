@@ -21,9 +21,10 @@ export interface ReadoutProps {
 function maxTimeChars(durationMs: number): number {
   // Elapsed is never longer than the duration string within the same format…
   let max = formatTime(durationMs).length;
-  // …but formatTime flips `X.Xs` → `m:ss` at 60s, and the sub-minute peak
-  // `59.9s` (5 chars) can be wider than a short `m:ss` duration (e.g. `1:50`).
-  if (durationMs >= 60000) max = Math.max(max, 5);
+  // …but formatTime flips `X.Xs` → `m:ss` once it rounds to a minute, and the
+  // sub-minute peak `59.9s` (5 chars) can be wider than a short `m:ss`
+  // duration (e.g. `1:00` for 59.96s, or `1:50`).
+  if (formatTime(durationMs).includes(":")) max = Math.max(max, 5);
   return max;
 }
 
