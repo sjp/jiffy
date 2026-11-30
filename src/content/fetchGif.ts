@@ -10,11 +10,12 @@
 //
 // Tier 2 — ask the background script over a port (see ../messages). Its fetch
 // runs on the extension's own host access, so it's the only one that can reach a
-// cross-origin server sending no CORS headers at all — but it re-downloads the
-// bytes and pays a ~33% base64 transfer overhead, so it's the fallback, not the
-// default. That access is optional and off by default (the popup's "all sites"
-// checkbox), so this tier can also come back empty-handed; the caller reports
-// that like any other failure.
+// cross-origin server sending no CORS headers at all — but it goes without the
+// page's cookies and Referer, and the bytes then cross the port as base64, a
+// ~33% transfer overhead, so it's the fallback, not the default. That access is
+// optional and off by default (the popup's "all sites" checkbox), so this tier
+// can also come back empty-handed; the caller reports that like any other
+// failure.
 import {
   assertDeclaredSize,
   concatBytes,

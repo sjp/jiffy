@@ -27,8 +27,8 @@
 //   2. Fetch that same (web-accessible) bundle and construct the worker from a
 //      `blob:` URL, which *is* same-origin with the page. This is the path that
 //      works in Chrome. A page CSP whose `worker-src` excludes `blob:` blocks it,
-//      and then there is nothing left to try. The worker has no `browser.*` this
-//      way — it never uses any.
+//      and then there is no worker to be had: the decode runs on this thread.
+//      The worker has no `browser.*` this way — it never uses any.
 //
 // A worker that is constructed but silently never runs is treated as a no as
 // well (see `READY_TIMEOUT_MS`), which demotes to the next way of spawning one.

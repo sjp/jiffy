@@ -158,8 +158,9 @@ const common = {
   // Preact JSX — keep in sync with tsconfig (jsx/jsxImportSource).
   jsx: "automatic",
   jsxImportSource: "preact",
-  // controls.css is consumed as a string for an adopted stylesheet (PRD §7),
-  // not injected as a stylesheet — load it as text.
+  // controls.css is imported as a string and written into a <style> element in
+  // the controls' shadow root (see src/content/host.ts), not injected into the
+  // page as a stylesheet — load it as text.
   loader: { ".css": "text" },
   plugins: [patchPreactInnerHTML],
 };
