@@ -157,16 +157,28 @@ function parseApng(buf: ArrayBuffer): {
   let fcTLBeforeIdat = false;
   let idatSeen = false;
 
+  // A frame is only kept once it has pixel data: an fcTL with nothing after it
+  // would become a PNG with an empty IDAT, which no browser can decode.
+  const finishFrame = (): void => {
+    if (pendingFcTL && pendingFcTL.payloads.length > 0) frames.push(pendingFcTL);
+    pendingFcTL = null;
+  };
+
   let offset = 8;
-  while (offset + 12 <= buf.byteLength) {
+  while (offset + 8 <= buf.byteLength) {
     const chunkStart = offset;
     const dataLen = readU32BE(buf, offset);
     const type = readChunkType(buf, offset + 4);
     const dataOff = offset + 8;
+    // A chunk whose payload runs past the end means the file was cut short.
+    // Browsers play the frames before the cut, so stop here and keep them. (A
+    // missing CRC alone doesn't matter: it isn't checked.)
+    if (dataOff + dataLen > buf.byteLength) break;
     // Skip the 4-byte CRC — we don't validate on parse (same as GIF/WebP decoders).
     offset += 12 + dataLen;
 
     if (type === "IHDR") {
+      if (dataLen < 13) continue; // malformed; reported below as a missing IHDR
       canvasWidth = readU32BE(buf, dataOff);
       canvasHeight = readU32BE(buf, dataOff + 4);
       ihdrData = new Uint8Array(buf, dataOff, dataLen).slice();
@@ -175,18 +187,20 @@ function parseApng(buf: ArrayBuffer): {
     } else if (type === "tRNS") {
       trns = new Uint8Array(buf, dataOff, dataLen).slice();
     } else if (COLOUR_CHUNKS.has(type)) {
-      // Kept byte for byte, CRC included, so nothing has to be rebuilt. A chunk
-      // running off the end of a truncated file is dropped rather than thrown
-      // over: the frames before it are still worth playing.
+      // Kept byte for byte, CRC included, so nothing has to be rebuilt. Only
+      // the CRC can still be missing here; a chunk without it is dropped.
       if (offset <= buf.byteLength) {
         colourChunks.push(new Uint8Array(buf, chunkStart, 12 + dataLen).slice());
       }
     } else if (type === "acTL") {
       // num_frames is informational (we rely on fcTL/fdAT structure); num_plays
       // (offset +4 in the chunk data) is the loop count, 0 = infinite.
-      numPlays = readU32BE(buf, dataOff + 4);
+      if (dataLen >= 8) numPlays = readU32BE(buf, dataOff + 4);
     } else if (type === "fcTL") {
-      if (pendingFcTL) frames.push(pendingFcTL);
+      finishFrame();
+      // An fcTL too short to hold its 26 bytes can't place or time a frame, so
+      // that frame (and the fdAT chunks that follow it) is skipped.
+      if (dataLen < 26) continue;
       const dv = new DataView(buf, dataOff, dataLen);
       const delayNum = dv.getUint16(20, false);
       const delayDen = dv.getUint16(22, false);
@@ -214,10 +228,12 @@ function parseApng(buf: ArrayBuffer): {
         pendingFcTL.payloads.push(new Uint8Array(buf, dataOff + 4, dataLen - 4).slice());
       }
     } else if (type === "IEND") {
-      if (pendingFcTL) frames.push(pendingFcTL);
       break;
     }
   }
+  // Whether the loop reached IEND or a truncated file ran out first, the last
+  // frame is still pending.
+  finishFrame();
 
   if (!ihdrData) throw new Error("decodeApng: missing IHDR chunk");
   if (!canvasWidth || !canvasHeight) throw new Error("decodeApng: zero canvas dimensions");

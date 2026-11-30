@@ -318,6 +318,71 @@ await assert.rejects(
   }
 }
 
+// ---- truncated and malformed files keep the frames they have --------------
+// Browsers play whatever frames a cut-off or slightly broken APNG still holds,
+// so the decoder has to as well, rather than throwing over the damaged tail.
+{
+  const toBuffer = (bytes: Uint8Array): ArrayBuffer =>
+    bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+  // Where the fixture's frame data ends: frame 0's IDAT payload is 1 byte at
+  // offset 117, frame 1's fdAT payload is 5 bytes at offset 168.
+  const FRAME_0_END = 118;
+  const FRAME_1_END = 173;
+  const typeAt = (at: number) => String.fromCharCode(...APNG.subarray(at, at + 4));
+  assert.equal(typeAt(FRAME_0_END - 1 - 4), "IDAT", "fixture: frame 0's IDAT where expected");
+  assert.equal(typeAt(FRAME_1_END - 5 - 4), "fdAT", "fixture: frame 1's fdAT where expected");
+
+  for (let cut = 0; cut < APNG.length; cut++) {
+    const bytes = APNG.subarray(0, cut);
+    const wanted = cut >= FRAME_1_END ? 2 : cut >= FRAME_0_END ? 1 : 0;
+    if (wanted === 0) {
+      // Nothing playable is left, so it fails, but with the decoder's own
+      // message rather than a RangeError from reading past the end.
+      await assert.rejects(
+        () => decodeApng(toBuffer(bytes)),
+        /^Error: decodeApng: /,
+        `cut at ${cut} bytes fails with a decoder error`,
+      );
+      continue;
+    }
+    const cutDecode = await decodeApng(toBuffer(bytes));
+    assert.equal(cutDecode.frames.length, wanted, `cut at ${cut} bytes keeps ${wanted} frame(s)`);
+    assert.equal(cutDecode.frames[0]!.delay, 50, `cut at ${cut} bytes: frame 0 keeps its delay`);
+    cutDecode.source.close();
+  }
+
+  // Frame 1's fcTL starts at 122 and frame 1's fdAT at 160.
+  const FCTL_1 = 122;
+  const FDAT_1 = 160;
+  assert.equal(typeAt(FCTL_1 + 4), "fcTL", "fixture: frame 1's fcTL where expected");
+  assert.equal(typeAt(FDAT_1 + 4), "fdAT", "fixture: frame 1's fdAT where expected");
+
+  // An fcTL too short to read is skipped along with its frame data.
+  const shortHeader = [0x00, 0x00, 0x00, 0x10, ...Array.from("fcTL", (c) => c.charCodeAt(0))];
+  const shortFcTL = new Uint8Array([
+    ...APNG.subarray(0, FCTL_1),
+    ...shortHeader, // a 16-byte fcTL
+    ...Array.from({ length: 16 + 4 }, () => 0x00), // payload + CRC
+    ...APNG.subarray(FDAT_1),
+  ]);
+  const short = await decodeApng(toBuffer(shortFcTL));
+  assert.equal(short.frames.length, 1, "a too-short fcTL drops only its own frame");
+  short.source.close();
+
+  // An fcTL with no frame data after it is dropped instead of becoming a PNG
+  // with an empty IDAT, which a browser refuses to decode.
+  const IEND_AT = APNG.length - 12;
+  const emptyFrame = new Uint8Array([
+    ...APNG.subarray(0, IEND_AT),
+    ...APNG.subarray(FCTL_1, FDAT_1), // a third fcTL, with no fdAT
+    ...APNG.subarray(IEND_AT),
+  ]);
+  const empty = await decodeApng(toBuffer(emptyFrame));
+  assert.equal(empty.frames.length, 2, "an fcTL with no frame data adds no frame");
+  empty.source.close();
+}
+
 // ---- a pre-aborted signal cancels the decode -----------------------------
 const abortedApng = new AbortController();
 abortedApng.abort();
