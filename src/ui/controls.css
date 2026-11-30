@@ -7,6 +7,7 @@
 }
 
 .bar {
+  position: relative; /* anchors the status pill */
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -117,6 +118,27 @@
   opacity: 0.8;
 }
 
+/* Confirmation of a setting changed from the keyboard ("Speed: 2×"), shown
+   above the bar's left end for a moment. Out of the flex flow so the bar
+   doesn't shift when it comes and goes. */
+.status {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  padding: 4px 8px;
+  white-space: nowrap;
+  background: rgba(17, 17, 17, 0.95);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.status:empty {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
 /* Settings cog + popover. The popover lives inside the bar so it inherits the
    adopted stylesheet and rides along when the bar is dragged; .settings is its
    positioning context. */
@@ -203,7 +225,8 @@
    so opacity is the only thing left that could make text unreadable. */
 @media (forced-colors: active) {
   .bar,
-  .menu {
+  .menu,
+  .status:not(:empty) {
     background: Canvas;
     color: CanvasText;
     border: 1px solid CanvasText;

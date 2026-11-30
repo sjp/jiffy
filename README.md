@@ -97,6 +97,8 @@ Click the player bar (or Tab to it) to focus it, then:
 | `,` / `.` | Step one frame back / forward |
 | `Home`    | Jump to the first frame       |
 | `End`     | Jump to the last frame        |
+| `[` / `]` | Slower / faster               |
+| `L`       | Loop on / off                 |
 
 Shortcuts only affect the player bar you've focused — they won't disturb other
 GIFs on the page or get in the way when you're typing in a text box. Keys held

@@ -66,8 +66,9 @@ assert.match(text(), /1 \/ 3/, "readout back to 1 / 3");
 const bar = container.querySelector(".bar") as HTMLElement;
 assert.equal(bar.tabIndex, 0, "controls bar is focusable");
 
-const press = async (key: string) => {
+const press = async (key: string, init: KeyboardEventInit = {}) => {
   const event = new window.KeyboardEvent("keydown", {
+    ...init,
     key,
     bubbles: true,
     cancelable: true,
@@ -93,6 +94,47 @@ assert.equal(engine.state.index, 0, "ArrowLeft steps back");
 const other = await press("a");
 assert.equal(other.defaultPrevented, false, "unrelated keys are not consumed");
 
+await press(".");
+assert.equal(engine.state.index, 1, ". steps forward");
+await press(",");
+assert.equal(engine.state.index, 0, ", steps back");
+
+// Speed and loop keys change the settings the menu shows, and the bar says
+// what they became, since the menu is closed.
+const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
+assert.equal(status(), "", "no status until a setting changes");
+
+const faster = await press("]");
+assert.equal(faster.defaultPrevented, true, "] is consumed");
+assert.equal(engine.state.speed, 1.5, "] steps up to the next preset");
+assert.equal(status(), "Speed: 1.5×", "…and says so");
+await press("[");
+assert.equal(engine.state.speed, 1, "[ steps back down");
+assert.equal(status(), "Speed: Normal");
+
+await press("l");
+assert.equal(engine.state.loop, false, "L turns looping off");
+assert.equal(status(), "Loop off");
+await press("L");
+assert.equal(engine.state.loop, true, "…and Shift+L back on");
+assert.equal(status(), "Loop on");
+
+// Chords are the browser's: Cmd+] is Forward on macOS, Ctrl+L the address bar.
+for (const [key, init] of [
+  ["]", { metaKey: true }],
+  ["l", { ctrlKey: true }],
+  [".", { altKey: true }],
+] as const) {
+  const chord = await press(key, init);
+  assert.equal(chord.defaultPrevented, false, `${JSON.stringify(init)} + ${key} is left alone`);
+}
+assert.equal(engine.state.speed, 1, "a chord doesn't change speed");
+assert.equal(engine.state.loop, true, "…or loop");
+assert.equal(engine.state.index, 0, "…or step");
+
+// Leave a speed set from the keyboard, to check the menu shows it.
+await press("]");
+
 // ---- settings menu -------------------------------------------------------
 // The cog is always present; clicking it opens a popover menu, Escape closes it.
 const cog = buttons().find((b) => b.getAttribute("aria-label") === "Settings")!;
@@ -104,6 +146,12 @@ assert.equal(container.querySelector('[role="menu"]'), null, "no popover while c
 await act(() => cog.click());
 assert.equal(cog.getAttribute("aria-expanded"), "true", "cog click opens menu");
 assert.ok(container.querySelector('[role="menu"]'), "popover appears");
+
+// The menu shows what the keys left behind.
+assert.ok(
+  buttons().some((b) => /Speed\s*1\.5×/.test(b.textContent ?? "")),
+  "the menu's Speed row matches the keyboard's last change",
+);
 
 // The Loop toggle drives the engine. It starts on (engine loops by default);
 // clicking it turns looping off, clicking again turns it back on.
@@ -120,11 +168,11 @@ await act(() => loopToggle().click());
 assert.equal(engine.state.loop, true, "toggling Loop on re-enables engine loop");
 
 // The Speed entry opens a sub-panel of rates and drives engine.setSpeed. It
-// starts at 1× (Normal); picking 2× updates the engine and returns to the main
+// is at 1.5×, from the keyboard above; picking 2× updates the engine and returns to the main
 // panel.
 const speedRow = buttons().find((b) => (b.textContent ?? "").includes("Speed")) as HTMLElement;
 assert.ok(speedRow, "menu has a Speed row");
-assert.equal(engine.state.speed, 1, "engine speed defaults to 1");
+assert.equal(engine.state.speed, 1.5, "engine speed is the keyboard's 1.5×");
 
 await act(() => speedRow.click());
 const twoX = Array.from(container.querySelectorAll('[role="menuitemradio"]')).find((r) =>

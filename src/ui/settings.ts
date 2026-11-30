@@ -144,3 +144,34 @@ export function applySettings(engine: Engine, settings: Settings): void {
   engine.setReverse(settings.reverse === true);
   engine.setPingPong(settings.pingpong === true);
 }
+
+/**
+ * The speed one preset up (`direction` 1) or down (-1) from `current`, for the
+ * keyboard's `[` and `]`. It walks the same presets the Speed sub-panel offers,
+ * so a key never lands on a rate the menu can't show, and stops at either end
+ * rather than wrapping: a slow-motion user tapping `[` once too often should
+ * stay at the slowest rate, not jump to the fastest. A rate between presets
+ * moves to the nearest one in that direction.
+ */
+export function stepSpeed(current: SettingValue | undefined, direction: 1 | -1): number {
+  // In ascending order, as the sub-panel lists them.
+  const rates = (SETTINGS_CONFIG.find((e) => e.id === "speed")?.options ?? [])
+    .map((o) => o.value)
+    .filter((v): v is number => typeof v === "number");
+  const rate = typeof current === "number" ? current : 1;
+  if (direction === 1) return rates.find((r) => r > rate) ?? rates.at(-1) ?? rate;
+  // The first preset at or above the rate; the one before it is the next down.
+  const atOrAbove = rates.findIndex((r) => r >= rate);
+  const below = atOrAbove === -1 ? rates.length - 1 : Math.max(atOrAbove - 1, 0);
+  return rates[below] ?? rate;
+}
+
+/**
+ * A short description of a setting's value, e.g. "Loop off" or "Speed: 1.5×",
+ * for the bar to confirm a change made from the keyboard, where the menu that
+ * would otherwise show it is closed.
+ */
+export function describeSetting(entry: SettingsEntry, value: SettingValue | undefined): string {
+  if (entry.kind === "toggle") return `${entry.label} ${value === true ? "on" : "off"}`;
+  return `${entry.label}: ${valueLabel(entry, value)}`;
+}

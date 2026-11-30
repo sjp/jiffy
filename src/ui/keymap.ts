@@ -1,10 +1,17 @@
-// Keyboard shortcuts. Kept as a pure-ish function of (key, engine) so it can
-// be unit-tested without rendering and reused by the controls container.
+// Keyboard shortcuts. Kept as a pure-ish function of (key, engine, settings) so
+// it can be unit-tested without rendering and reused by the controls container.
+//
+// Most keys drive the engine directly. Speed and loop don't: they are settings
+// the ⚙ menu shows, held by <Controls>, so their keys change the setting the
+// way the menu does and let applySettings carry it to the engine. Driving the
+// engine directly would leave the menu showing a stale value.
 //
 // Scoped to focus by design: the only caller attaches this to the controls'
 // `onKeyDown`, never to `window`/`document`, so two controlled GIFs on a page
 // don't both respond to one keypress and normal typing in inputs is unaffected.
 import type { Engine } from "../engine/types";
+import type { Settings, SettingValue } from "./settings";
+import { stepSpeed } from "./settings";
 
 /**
  * The parts of a keydown the map reads. A real `KeyboardEvent` is one; tests
@@ -16,6 +23,14 @@ export interface KeyInput {
   metaKey?: boolean;
   altKey?: boolean;
   getModifierState?: (key: string) => boolean;
+}
+
+/** The playback settings, for the keys that change one. */
+export interface SettingsKeys {
+  /** Current values, keyed by entry id. */
+  settings: Settings;
+  /** Commit a new value, as picking it in the menu does. */
+  change: (id: string, value: SettingValue) => void;
 }
 
 /**
@@ -38,7 +53,7 @@ function isChord(input: KeyInput): boolean {
  * `engine.step` pauses playback itself, so the arrow keys behave exactly like
  * the step buttons without pausing here first.
  */
-export function handleControlKey(input: KeyInput, engine: Engine): boolean {
+export function handleControlKey(input: KeyInput, engine: Engine, keys: SettingsKeys): boolean {
   if (isChord(input)) return false;
   switch (input.key) {
     case " ":
@@ -58,6 +73,17 @@ export function handleControlKey(input: KeyInput, engine: Engine): boolean {
       return true;
     case "End":
       engine.seekToIndex(engine.state.frameCount - 1);
+      return true;
+    case "[":
+      keys.change("speed", stepSpeed(keys.settings.speed, -1));
+      return true;
+    case "]":
+      keys.change("speed", stepSpeed(keys.settings.speed, 1));
+      return true;
+    case "l":
+    case "L": // with Shift or Caps Lock
+      // Exactly the menu's Loop toggle: on means forever, off means play once.
+      keys.change("loop", keys.settings.loop !== true);
       return true;
     default:
       return false;

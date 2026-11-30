@@ -18,6 +18,10 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 - `,` and `.` step a frame back and forward, as `←` and `→` do, following the
   video-player convention.
+- `[` and `]` slow playback down and speed it up, a step at a time through the
+  rates the ⚙ menu's Speed offers, and `L` turns Loop on or off. The bar shows
+  the new setting for a moment above its left end, and announces it to screen
+  readers.
 
 ### Changed
 

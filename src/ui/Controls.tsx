@@ -25,8 +25,14 @@ import { handleControlKey } from "./keymap";
 import { memo } from "./memo";
 import { Readout } from "./Readout";
 import { Scrubber } from "./Scrubber";
-import { applySettings, changeSetting, initialSettings, SETTINGS_CONFIG } from "./settings";
-import type { Settings } from "./settings";
+import {
+  applySettings,
+  changeSetting,
+  describeSetting,
+  initialSettings,
+  SETTINGS_CONFIG,
+} from "./settings";
+import type { Settings, SettingValue } from "./settings";
 import type { MenuAction } from "./SettingsMenu";
 import { SettingsMenu } from "./SettingsMenu";
 import { useEngineSelector, useEngineState } from "./useEngineState";
@@ -72,6 +78,9 @@ export interface ControlsProps {
    */
   frameActions?: FrameActions;
 }
+
+// How long a keyboard change's confirmation ("Speed: 2×") stays up.
+const STATUS_MS = 1500;
 
 // How far one arrow key moves the bar, and the finer step Shift asks for.
 const NUDGE_PX = 8;
@@ -158,6 +167,22 @@ export function Controls({
   useEffect(() => {
     applySettings(engine, settings);
   }, [engine, settings]);
+
+  // A setting changed from the keyboard happens with the menu closed, so the
+  // bar says what it became for a moment. `n` makes a repeat of the same text
+  // (`]` at the top speed) a new message, restarting the timer.
+  const [status, setStatus] = useState<{ text: string; n: number } | null>(null);
+  useEffect(() => {
+    if (!status) return undefined;
+    const timer = setTimeout(() => setStatus(null), STATUS_MS);
+    return () => clearTimeout(timer);
+  }, [status]);
+  const changeFromKey = (id: string, value: SettingValue): void => {
+    setSettings((prev) => changeSetting(SETTINGS_CONFIG, prev, id, value));
+    const entry = SETTINGS_CONFIG.find((e) => e.id === id);
+    if (entry)
+      setStatus((prev) => ({ text: describeSetting(entry, value), n: (prev?.n ?? 0) + 1 }));
+  };
 
   // Settings cog popover open/close. Refs let us anchor focus and detect
   // outside clicks across the shadow boundary.
@@ -262,9 +287,17 @@ export function Controls({
           }
           return;
         }
-        if (handleControlKey(event, engine)) event.preventDefault();
+        if (handleControlKey(event, engine, { settings, change: changeFromKey })) {
+          event.preventDefault();
+        }
       }}
     >
+      {/* Always in the tree, so assistive tech is already watching it when the
+          text arrives; empty, it takes no space and draws nothing. */}
+      <div class="status" role="status">
+        {status?.text}
+      </div>
+
       {onDragStart && (
         // Move handle. Focusable and arrow-nudgeable, not pointer-only: it
         // carries a button role and label, and a control that announces itself
