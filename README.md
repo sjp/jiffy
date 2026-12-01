@@ -20,7 +20,7 @@ backwards can be slow; see [Known limitations](#known-limitations).
 ## Install
 
 - **Firefox**: https://addons.mozilla.org/en-US/firefox/addon/jiffy/
-- **Chrome**: _coming soon..._
+- **Chrome**: https://chromewebstore.google.com/detail/jiffy/ocieajkdbhicpdanpjomgkmcabhghdbg
 
 Prefer to build it yourself? See [Building from source](#building-from-source).
 
