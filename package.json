@@ -23,16 +23,16 @@
     "preact": "^11.2.0"
   },
   "devDependencies": {
-    "@puppeteer/browsers": "^3.2.7",
+    "@puppeteer/browsers": "^3.3.1",
     "@types/firefox-webext-browser": "^143.0.1",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",
     "jsdom": "^31.0.1",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
-    "oxlint-tsgolint": "^7.0.2006",
-    "puppeteer-core": "^25.18.1",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "puppeteer-core": "^26.0.0",
     "typescript": "^7.0.2",
     "web-ext": "^10.8.0"
   },
