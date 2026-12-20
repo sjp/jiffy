@@ -2,7 +2,8 @@
 // Run: `npm test`. `fetch` is stubbed so no network is touched.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { afterAll, test } from "vitest";
 
 import {
   base64ToBytes,
@@ -16,7 +17,7 @@ import {
 } from "./messages.ts";
 import type { FetchGifEvent, StreamFetchGifOptions } from "./messages.ts";
 
-await test("isFetchGifRequest accepts only a FETCH_GIF with a url", () => {
+test("isFetchGifRequest accepts only a FETCH_GIF with a url", () => {
   assert.equal(isFetchGifRequest({ type: "FETCH_GIF", url: "http://x/a.gif" }), true);
   assert.equal(isFetchGifRequest({ type: "FETCH_GIF" }), false, "missing url");
   assert.equal(isFetchGifRequest({ type: "OTHER", url: "x" }), false, "wrong type");
@@ -24,14 +25,14 @@ await test("isFetchGifRequest accepts only a FETCH_GIF with a url", () => {
   assert.equal(isFetchGifRequest("FETCH_GIF"), false);
 });
 
-await test("isPickGifRequest accepts only PICK_GIF", () => {
+test("isPickGifRequest accepts only PICK_GIF", () => {
   assert.equal(isPickGifRequest({ type: "PICK_GIF" }), true);
   assert.equal(isPickGifRequest({ type: "FETCH_GIF", url: "x" }), false, "wrong type");
   assert.equal(isPickGifRequest(null), false);
   assert.equal(isPickGifRequest(undefined), false);
 });
 
-await test("the cross-frame pick guards accept only their own type", () => {
+test("the cross-frame pick guards accept only their own type", () => {
   assert.equal(isPickEndedRequest({ type: "PICK_ENDED" }), true);
   assert.equal(isPickEndedRequest({ type: "EXIT_PICK" }), false, "wrong type");
   assert.equal(isPickEndedRequest(null), false);
@@ -41,12 +42,12 @@ await test("the cross-frame pick guards accept only their own type", () => {
   assert.equal(isExitPickRequest(null), false);
 });
 
-await test("the pick messages don't cross-match each other or the fetch request", () => {
+test("the pick messages don't cross-match each other or the fetch request", () => {
   assert.equal(isPickGifRequest({ type: "PICK_ENDED" }), false);
   assert.equal(isFetchGifRequest({ type: "EXIT_PICK" }), false);
 });
 
-await test("isFetchGifEvent accepts only well-formed events", () => {
+test("isFetchGifEvent accepts only well-formed events", () => {
   assert.equal(isFetchGifEvent({ type: "FETCH_CHUNK", data: "AAAA" }), true);
   assert.equal(isFetchGifEvent({ type: "FETCH_CHUNK" }), false, "chunk without data");
   assert.equal(isFetchGifEvent({ type: "FETCH_DONE" }), true);
@@ -159,7 +160,7 @@ const terminals = (events: FetchGifEvent[]) =>
 
 // Larger than the fallback encoder's 0x8000 spread chunk, so multi-chunk
 // encoding is hit on runtimes without the native methods.
-await test("the base64 codec round-trips arbitrary bytes, across a chunk boundary", () => {
+test("the base64 codec round-trips arbitrary bytes, across a chunk boundary", () => {
   const B64_CHUNK_SPAN = 0x8000 + 5;
   for (const len of [0, 1, 3, 255, B64_CHUNK_SPAN]) {
     const original = new Uint8Array(len);
@@ -171,19 +172,19 @@ await test("the base64 codec round-trips arbitrary bytes, across a chunk boundar
 
 // Base64 so they survive Chrome's JSON message serialisation (a raw
 // ArrayBuffer would collapse to `{}`).
-await test("a success posts base64 chunks, then FETCH_DONE", async () => {
+test("a success posts base64 chunks, then FETCH_DONE", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array([1, 2, 3]) }));
   const ok = await run("http://example.com/a.gif");
   assert.deepEqual(terminals(ok), ["FETCH_DONE"], "one terminal message");
   assert.deepEqual(payload(ok), [1, 2, 3], "decoded bytes");
 });
 
-await test("an empty body is a clean, chunk-less transfer rather than an error", async () => {
+test("an empty body is a clean, chunk-less transfer rather than an error", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array() }));
   assert.deepEqual(terminals(await run("http://example.com/empty.gif")), ["FETCH_DONE"]);
 });
 
-await test("a body over chunkBytes is split and rejoins intact", async () => {
+test("a body over chunkBytes is split and rejoins intact", async () => {
   const big = new Uint8Array(4096);
   for (let i = 0; i < big.length; i++) big[i] = i % 256;
   stub(async () => fakeResponse({ bytes: big }));
@@ -194,7 +195,7 @@ await test("a body over chunkBytes is split and rejoins intact", async () => {
   assert.deepEqual(terminals(chunked), ["FETCH_DONE"]);
 });
 
-await test("a body arriving as many small reads is coalesced into few messages", async () => {
+test("a body arriving as many small reads is coalesced into few messages", async () => {
   stub(async () => ({
     ok: true,
     status: 200,
@@ -213,7 +214,7 @@ await test("a body arriving as many small reads is coalesced into few messages",
   assert.equal(payload(coalesced).length, 4000, "and carry every byte");
 });
 
-await test("a non-OK HTTP status becomes FETCH_ERROR", async () => {
+test("a non-OK HTTP status becomes FETCH_ERROR", async () => {
   stub(async () => fakeResponse({ ok: false, status: 404, statusText: "Not Found" }));
   assert.match(
     errorOf(await run("http://example.com/missing.gif")),
@@ -222,14 +223,14 @@ await test("a non-OK HTTP status becomes FETCH_ERROR", async () => {
   );
 });
 
-await test("a network failure becomes FETCH_ERROR", async () => {
+test("a network failure becomes FETCH_ERROR", async () => {
   stub(async () => {
     throw new Error("network down");
   });
   assert.equal(errorOf(await run("http://example.com/a.gif")), "network down", "message preserved");
 });
 
-await test("a disallowed scheme is refused without fetching", async () => {
+test("a disallowed scheme is refused without fetching", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array([1]) }));
   fetchCalls = 0;
   assert.match(errorOf(await run("file:///etc/passwd")), /Refusing/, "file: scheme refused");
@@ -242,7 +243,7 @@ await test("a disallowed scheme is refused without fetching", async () => {
 
 // A page on the public web must not use the extension's host access as a proxy
 // into the user's LAN.
-await test("a public page can't reach a private network", async () => {
+test("a public page can't reach a private network", async () => {
   fetchCalls = 0;
   for (const url of [
     "http://localhost:8080/a.gif",
@@ -265,7 +266,7 @@ await test("a public page can't reach a private network", async () => {
 });
 
 // A page already on that network keeps working — it can reach it anyway.
-await test("a page already on a private network keeps working", async () => {
+test("a page already on a private network keeps working", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array([4]) }));
   const fromIntranet = await run("http://10.1.2.3/a.gif", {
     pageUrl: "http://10.1.2.4/index.html",
@@ -275,7 +276,7 @@ await test("a page already on a private network keeps working", async () => {
   assert.deepEqual(payload(await run("https://cdn.example.com/a.gif")), [4], "public host allowed");
 });
 
-await test("a redirect's final URL is checked before any of the body is read", async () => {
+test("a redirect's final URL is checked before any of the body is read", async () => {
   for (const target of [
     "http://192.168.1.1/a.gif",
     "http://localhost./a.gif",
@@ -320,7 +321,7 @@ await test("a redirect's final URL is checked before any of the body is read", a
   assert.deepEqual(payload(await run("https://cdn.example.com/a.gif")), [7], "empty url ok");
 });
 
-await test("a Content-Type that isn't an image is refused", async () => {
+test("a Content-Type that isn't an image is refused", async () => {
   stub(async () =>
     fakeResponse({ bytes: new Uint8Array([1]), contentType: "text/html; charset=utf-8" }),
   );
@@ -329,21 +330,21 @@ await test("a Content-Type that isn't an image is refused", async () => {
   assert.match(errorOf(await run("http://example.com/a.gif")), /not an image/, "video refused");
 });
 
-await test("image/* and the generic binary labels CDNs use are let through", async () => {
+test("image/* and the generic binary labels CDNs use are let through", async () => {
   for (const contentType of ["image/gif", "IMAGE/WebP", "application/octet-stream"]) {
     stub(async () => fakeResponse({ bytes: new Uint8Array([5]), contentType }));
     assert.deepEqual(payload(await run("http://example.com/a.gif")), [5], `${contentType} allowed`);
   }
 });
 
-await test("a declared Content-Length over the size cap is rejected", async () => {
+test("a declared Content-Length over the size cap is rejected", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array([1, 2, 3]), contentLength: 9_999_999 }));
   const tooBigHeader = await run("http://example.com/huge.gif", { maxBytes: 100 });
   assert.match(errorOf(tooBigHeader), /limit/, "oversized Content-Length rejected");
   assert.equal(payload(tooBigHeader).length, 0, "and nothing was sent");
 });
 
-await test("the size cap is enforced while streaming when the header lies or is missing", async () => {
+test("the size cap is enforced while streaming when the header lies or is missing", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array([1, 2, 3, 4, 5]) })); // no Content-Length
   assert.match(
     errorOf(await run("http://example.com/sneaky.gif", { maxBytes: 2 })),
@@ -361,7 +362,7 @@ const hang = () =>
         );
       }),
   );
-await test("a hung request times out with a typed error", async () => {
+test("a hung request times out with a typed error", async () => {
   hang();
   assert.match(
     errorOf(await run("http://example.com/slow.gif", { timeoutMs: 10 })),
@@ -371,7 +372,7 @@ await test("a hung request times out with a typed error", async () => {
 });
 
 // The port is gone, so there is nobody left to send a FETCH_ERROR to.
-await test("the caller hanging up aborts the fetch, silently", async () => {
+test("the caller hanging up aborts the fetch, silently", async () => {
   hang();
   const hangup = new AbortController();
   const events: FetchGifEvent[] = [];
@@ -384,4 +385,6 @@ await test("the caller hanging up aborts the fetch, silently", async () => {
   assert.deepEqual(events, [], "an aborted transfer posts nothing");
 });
 
-globalThis.fetch = realFetch;
+afterAll(() => {
+  globalThis.fetch = realFetch;
+});

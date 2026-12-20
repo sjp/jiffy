@@ -2,8 +2,8 @@
 //
 // Everything here is a pairing the code depends on but cannot see: the built
 // bundle names the content script reaches for, the origins allowed to load them,
-// and Chrome's `use_dynamic_url`. Bundled by scripts/test.mjs, so the JSON is
-// inlined at build time rather than read off disk.
+// and Chrome's `use_dynamic_url`. The JSON is imported as a module rather than
+// read off disk.
 
 import assert from "node:assert/strict";
 

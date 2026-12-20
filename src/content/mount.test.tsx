@@ -10,9 +10,9 @@
 // <body>.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
 import { act } from "preact/test-utils";
+import { test } from "vitest";
 
 // ResizeObserver isn't in jsdom and trackImageBox constructs one. A stub that
 // never fires is enough: every reposition here is driven directly.
@@ -49,7 +49,7 @@ const press = (el: Element, key: string, shiftKey = false): void => {
   el.dispatchEvent(new window.KeyboardEvent("keydown", { key, shiftKey, bubbles: true }));
 };
 
-await test("the grip's arrow keys move the bar", () => {
+test("the grip's arrow keys move the bar", () => {
   const { img, host, shadow, teardown } = mount();
   const grip = shadow.querySelector(".grip")!;
   const left = () => Number.parseFloat(host.style.left);
@@ -76,7 +76,7 @@ await test("the grip's arrow keys move the bar", () => {
 // the rest of the session. The clamp also has to be folded back into the stored
 // offset: without that, dragging 5000px past an edge builds up 5000px of debt to
 // be paid back before the bar visibly moves again.
-await test("a drag can never strand the bar off-screen", () => {
+test("a drag can never strand the bar off-screen", () => {
   const { img, host, shadow, teardown } = mount();
   // The three measurements reposition() makes.
   img.getBoundingClientRect = () =>
@@ -143,7 +143,7 @@ await test("a drag can never strand the bar off-screen", () => {
 // reach of a finger. And the edges are the layout viewport's: a mobile browser
 // widens innerWidth to take in a bar pushed past the right edge, which would
 // let every drag carry it further out.
-await test("on a phone, the whole grip stays on screen", () => {
+test("on a phone, the whole grip stays on screen", () => {
   const { img, host, shadow, teardown } = mount();
   img.getBoundingClientRect = () =>
     ({ left: 0, top: 300, width: 360, height: 260, right: 360, bottom: 560 }) as DOMRect;
@@ -203,7 +203,7 @@ await test("on a phone, the whole grip stays on screen", () => {
 // A copy is invisible and a save may or may not raise browser chrome, so the
 // menu row's outcome is the only feedback there is. Both outcomes are reported;
 // a rejection must not escape as an unhandled rejection.
-await test("an export says what happened, beside the bar", async () => {
+test("an export says what happened, beside the bar", async () => {
   const outcomes: string[] = [];
   const exporter = {
     copy: async (index: number) => void outcomes.push(`copy(${index})`),
@@ -253,7 +253,7 @@ await test("an export says what happened, beside the bar", async () => {
 // A pick usually starts from a click with nothing focused, so there is no
 // earlier element to return to; the image the bar was about is the honest place
 // to land. An <img> takes no focus of its own, hence the borrowed tabindex.
-await test("focus goes back to the image when the bar is torn down", () => {
+test("focus goes back to the image when the bar is torn down", () => {
   const { img, host, shadow, teardown } = mount();
   const close = shadow.querySelector('button[aria-label="Close"]') as HTMLElement;
   close.focus();
@@ -272,7 +272,7 @@ await test("focus goes back to the image when the bar is torn down", () => {
   img.remove();
 });
 
-await test("focus goes back to wherever it came from, when there was somewhere", () => {
+test("focus goes back to wherever it came from, when there was somewhere", () => {
   const before = document.createElement("button");
   document.body.appendChild(before);
   before.focus();
@@ -289,7 +289,7 @@ await test("focus goes back to wherever it came from, when there was somewhere",
 
 // The bar is torn down from outside too (reconcile, a source change). Yanking
 // focus off whatever the user is doing elsewhere would be worse than the bug.
-await test("a teardown that doesn't hold the focus leaves it alone", () => {
+test("a teardown that doesn't hold the focus leaves it alone", () => {
   const outside = document.createElement("button");
   document.body.appendChild(outside);
 

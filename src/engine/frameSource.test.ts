@@ -13,7 +13,8 @@
 // keyframe/replay logic rather than the canvas.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { afterAll, test } from "vitest";
 
 import {
   FakeImageBitmap,
@@ -93,7 +94,7 @@ function randomStep(): FrameStep {
 const steps: FrameStep[] = Array.from({ length: FRAME_COUNT }, randomStep);
 // Guard the fixture itself: a run where the weighting produced no restore ops
 // would pass without testing the interesting paths.
-await test("the fixture exercises every disposal branch", () => {
+test("the fixture exercises every disposal branch", () => {
   assert.ok(
     steps.some((s) => s.dispose === DISPOSE_PREVIOUS),
     "fixture exercises restore-to-previous",
@@ -119,7 +120,7 @@ const build = (keyframeInterval: number) =>
 // ---- reference: every frame a keyframe (the old all-bitmap behaviour) -----
 
 const reference = await build(1);
-await test("the reference reports the canvas size and frame count", () => {
+test("the reference reports the canvas size and frame count", () => {
   assert.equal(reference.width, WIDTH, "source reports canvas width");
   assert.equal(reference.height, HEIGHT, "source reports canvas height");
   assert.equal(reference.frameCount, FRAME_COUNT, "source reports frame count");
@@ -130,7 +131,7 @@ for (let i = 0; i < FRAME_COUNT; i++) {
   expected.push(await copyFrame(reference, i));
 }
 
-await test("an all-keyframe source answers synchronously", () => {
+test("an all-keyframe source answers synchronously", () => {
   // The reference holds every frame, so nothing is ever recomposited: each request
   // is answered synchronously.
   assert.ok(
@@ -156,7 +157,7 @@ function assertFrameMatches(actual: unknown, i: number, label: string): void {
   }
 }
 
-await test("the keyframe path matches the reference over every access pattern", async () => {
+test("the keyframe path matches the reference over every access pattern", async () => {
   for (const interval of [2, 4, 8, 16, 64]) {
     const source = await build(interval);
     assert.equal(source.frameCount, FRAME_COUNT, `interval ${interval}: frame count`);
@@ -206,7 +207,7 @@ await test("the keyframe path matches the reference over every access pattern", 
   }
 });
 
-await test("keyframes really are the only bitmaps retained", async () => {
+test("keyframes really are the only bitmaps retained", async () => {
   const counted = await build(8);
   // Every bitmap the source ever lent, kept past the loan (which real callers must
   // not do) only so we can check what close() releases.
@@ -252,7 +253,7 @@ const solid = (r: number, g: number, b: number, a: number, w: number, h: number)
 
 // WebP/APNG retain a compressed sub-image rather than indexed pixels; the
 // staging step differs but the disposal state machine must not.
-await test("blob patches take the same path", async () => {
+test("blob patches take the same path", async () => {
   const blobSteps: FrameStep[] = [
     {
       patch: { kind: "blob", blob: solid(200, 0, 0, 255, 4, 4) },
@@ -315,7 +316,7 @@ await test("blob patches take the same path", async () => {
 
 // Browsers skip a corrupt frame and keep playing the rest, so one undecodable
 // blob must cost only its own pixels, not the whole animation.
-await test("a patch that won't decode draws nothing", async () => {
+test("a patch that won't decode draws nothing", async () => {
   const corrupt = new Blob([new Uint8Array([1, 2, 3])], { type: "image/webp" });
   const realDecode = globalThis.createImageBitmap;
   (globalThis as Record<string, unknown>).createImageBitmap = async (source: unknown) => {
@@ -365,7 +366,7 @@ await test("a patch that won't decode draws nothing", async () => {
   );
 });
 
-await test("an already-aborted signal rejects the build", async () => {
+test("an already-aborted signal rejects the build", async () => {
   // The build checks the signal once per frame, so an already-aborted signal bails
   // on the first frame — and the keyframes captured so far are closed, not leaked.
   const ac = new AbortController();
@@ -384,7 +385,7 @@ await test("an already-aborted signal rejects the build", async () => {
   );
 });
 
-await test("aborting mid-build closes the keyframes captured so far", async () => {
+test("aborting mid-build closes the keyframes captured so far", async () => {
   // Abort partway: every keyframe captured before the abort must be released.
   const midway = new AbortController();
   const captured: FakeImageBitmap[] = [];
@@ -417,7 +418,7 @@ await test("aborting mid-build closes the keyframes captured so far", async () =
 
 // Checked against pixels worked out by hand, not against the all-bitmap path,
 // since both paths take their snapshots the same way.
-await test("restore-to-previous keeps only the frame's own rect", async () => {
+test("restore-to-previous keeps only the frame's own rect", async () => {
   const RED = [255, 0, 0, 255];
   const BLUE = [0, 0, 255, 255];
   const strip = (width: number, rgba: number[]) =>
@@ -525,7 +526,7 @@ await test("restore-to-previous keeps only the frame's own rect", async () => {
 // allocating a new one per frame. Every pixel is rewritten, transparent ones as
 // 0, so a transparent pixel shows the canvas underneath rather than whatever the
 // previous patch staged there. Checked against colours worked out by hand.
-await test("a same-size patch reuses the staged pixels, and nothing bleeds through", async () => {
+test("a same-size patch reuses the staged pixels, and nothing bleeds through", async () => {
   const ctxProto = Object.getPrototypeOf(new FakeOffscreenCanvas(1, 1).getContext()) as {
     createImageData: (...args: unknown[]) => unknown;
   };
@@ -609,7 +610,7 @@ await test("a same-size patch reuses the staged pixels, and nothing bleeds throu
 
 // `willReadFrequently` makes every draw onto the work canvas a software one in
 // Chromium; it's worth that only when a DISPOSE_PREVIOUS snapshot reads it back.
-await test("only an animation that reads pixels back asks for a CPU canvas", async () => {
+test("only an animation that reads pixels back asks for a CPU canvas", async () => {
   const contextOptions: unknown[] = [];
   const proto = FakeOffscreenCanvas.prototype as unknown as {
     getContext: (...args: unknown[]) => unknown;
@@ -642,7 +643,7 @@ await test("only an animation that reads pixels back asks for a CPU canvas", asy
   }
 });
 
-await test("patchBytes and keyframeCount size patches and keyframes", () => {
+test("patchBytes and keyframeCount size patches and keyframes", () => {
   assert.equal(
     patchBytes(steps[0]!),
     (steps[0]!.patch as { pixels: Uint8Array }).pixels.byteLength + PALETTE.byteLength,
@@ -654,7 +655,7 @@ await test("patchBytes and keyframeCount size patches and keyframes", () => {
   assert.equal(keyframeCount(17), 2, "17 frames at interval 16 → 2 keyframes");
 });
 
-await test("restoreBytes and nonPatchBytes count snapshot and canvas memory", () => {
+test("restoreBytes and nonPatchBytes count snapshot and canvas memory", () => {
   const shape = (width: number, height: number, dispose: FrameStep["dispose"]) => ({
     width,
     height,
@@ -680,7 +681,7 @@ await test("restoreBytes and nonPatchBytes count snapshot and canvas memory", ()
   );
 });
 
-await test("createBitmapSource clamps and closes what it holds", () => {
+test("createBitmapSource clamps and closes what it holds", () => {
   const bitmaps = [expected[0]!, expected[1]!].map(
     (b) => new FakeImageBitmap(b),
   ) as unknown as ImageBitmap[];
@@ -703,4 +704,4 @@ await test("createBitmapSource clamps and closes what it holds", () => {
   );
 });
 
-reference.close();
+afterAll(() => reference.close());

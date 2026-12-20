@@ -8,7 +8,8 @@
 // pump animation frames by hand so "one per frame" is actually observable.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 // ---- controllable animation frames ----------------------------------------
 const frameQueue: Array<() => void> = [];
@@ -59,13 +60,13 @@ function setup(parent: HTMLElement = document.body) {
   };
 }
 
-await test("places the caller once, synchronously", () => {
+test("places the caller once, synchronously", () => {
   const { calls, stop } = setup();
   assert.equal(calls(), 1, "onChange runs once at setup, before any event");
   stop();
 });
 
-await test("a burst of events collapses into one call per frame", () => {
+test("a burst of events collapses into one call per frame", () => {
   const { calls, stop } = setup();
   for (let i = 0; i < 5; i++) window.dispatchEvent(new window.Event("scroll"));
   window.dispatchEvent(new window.Event("resize"));
@@ -78,7 +79,7 @@ await test("a burst of events collapses into one call per frame", () => {
   stop();
 });
 
-await test("scroll is heard in the capture phase, so nested scrollers count", () => {
+test("scroll is heard in the capture phase, so nested scrollers count", () => {
   const { calls, stop } = setup();
   const pane = document.createElement("div");
   document.body.appendChild(pane);
@@ -90,7 +91,7 @@ await test("scroll is heard in the capture phase, so nested scrollers count", ()
   stop();
 });
 
-await test("the image resizing in place repositions", () => {
+test("the image resizing in place repositions", () => {
   const { img, calls, observer, stop } = setup();
   assert.equal(observer.targets[0], img, "the img itself is observed for resize");
   observer.fire();
@@ -103,7 +104,7 @@ await test("the image resizing in place repositions", () => {
 // without touching its own box and without a scroll, so the ancestor that
 // absorbed the change is what has to be watched — up to <html>, whose box
 // tracks the document's own height.
-await test("everything the image is laid out inside is observed", () => {
+test("everything the image is laid out inside is observed", () => {
   const card = document.createElement("div");
   document.body.appendChild(card);
   const { img, observer, calls, stop } = setup(card);
@@ -121,7 +122,7 @@ await test("everything the image is laid out inside is observed", () => {
 
 // An image inside a web component has no parentElement at the tree boundary;
 // the elements around the host are still what reflow it.
-await test("the chain is walked out of a shadow tree", () => {
+test("the chain is walked out of a shadow tree", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const shadow = host.attachShadow({ mode: "open" });
@@ -139,7 +140,7 @@ await test("the chain is walked out of a shadow tree", () => {
 
 // Fading or turning the image changes no box size and no scroll position, so
 // only the transition's own events say it happened.
-await test("a CSS transition or animation on the chain repositions", () => {
+test("a CSS transition or animation on the chain repositions", () => {
   const card = document.createElement("div");
   document.body.appendChild(card);
   const { img, calls, stop } = setup(card);
@@ -160,7 +161,7 @@ await test("a CSS transition or animation on the chain repositions", () => {
 });
 
 // A hover fade on some unrelated button can't move the image.
-await test("a transition elsewhere on the page is ignored", () => {
+test("a transition elsewhere on the page is ignored", () => {
   const { calls, stop } = setup();
   const button = document.createElement("button");
   document.body.appendChild(button);
@@ -173,7 +174,7 @@ await test("a transition elsewhere on the page is ignored", () => {
 
 // Transition events don't cross a shadow boundary, so they have to be caught
 // on the elements inside it.
-await test("a transition inside a shadow tree is heard", () => {
+test("a transition inside a shadow tree is heard", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const shadow = host.attachShadow({ mode: "open" });
@@ -191,7 +192,7 @@ await test("a transition inside a shadow tree is heard", () => {
 const mutationsDelivered = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 // No event fires for a direct write, so the attributes themselves are watched.
-await test("a script writing style or class on the chain repositions", async () => {
+test("a script writing style or class on the chain repositions", async () => {
   const card = document.createElement("div");
   document.body.appendChild(card);
   const { img, calls, stop } = setup(card);
@@ -216,7 +217,7 @@ await test("a script writing style or class on the chain repositions", async () 
   card.remove();
 });
 
-await test("teardown detaches everything", async () => {
+test("teardown detaches everything", async () => {
   const { img, calls, observer, stop } = setup();
   stop();
   assert.equal(observer.disconnected, true, "the ResizeObserver is disconnected");
@@ -231,7 +232,7 @@ await test("teardown detaches everything", async () => {
 
 // The caller has removed the canvas / host by then; firing at it would measure
 // and write to something that no longer exists.
-await test("a frame already queued at teardown never lands", () => {
+test("a frame already queued at teardown never lands", () => {
   const { calls, stop } = setup();
   window.dispatchEvent(new window.Event("scroll")); // queues a frame
   stop();
