@@ -5,7 +5,8 @@
 // that a refused permission never leaves the checkbox looking granted.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import { bindPopup } from "./popup.ts";
 
@@ -72,8 +73,8 @@ const input = (doc: Document, id: string): HTMLInputElement => el(doc, id) as HT
 
 // Picking: the cases share the call log and the close count, and each reads
 // what the one before left behind.
-await test("picking from the popup", async (t) => {
-  await t.test("the content script is injected into every frame before arming", async () => {
+describe("picking from the popup", () => {
+  test("the content script is injected into every frame before arming", async () => {
     const doc = popup();
     el(doc, "pick").click();
     await flush();
@@ -88,7 +89,7 @@ await test("picking from the popup", async (t) => {
 
   // A page no extension may touch: stay open and explain, rather than closing on a
   // button press that did nothing.
-  await t.test("a page no extension may touch keeps the popup open and explains", async () => {
+  test("a page no extension may touch keeps the popup open and explains", async () => {
     calls = [];
     injectFails = true;
     const doc = popup();
@@ -104,7 +105,7 @@ await test("picking from the popup", async (t) => {
   // An ordinary page with one frame Jiffy can't reach must still arm the top
   // frame: Firefox can reject the whole allFrames call there, and reporting "can't
   // run on this page" for a page carrying an ad iframe would be plainly wrong.
-  await t.test("a frame Jiffy can't reach still arms the top frame", async () => {
+  test("a frame Jiffy can't reach still arms the top frame", async () => {
     calls = [];
     closed = 0;
     allFramesFails = true;
@@ -123,7 +124,7 @@ await test("picking from the popup", async (t) => {
 });
 
 // The optional all-sites permission.
-await test("the checkbox reflects access the user has already granted", async () => {
+test("the checkbox reflects access the user has already granted", async () => {
   granted = true;
   const doc = popup();
   await flush();
@@ -134,7 +135,7 @@ await test("the checkbox reflects access the user has already granted", async ()
   );
 });
 
-await test("ticking and unticking the box requests and hands back the permission", async () => {
+test("ticking and unticking the box requests and hands back the permission", async () => {
   granted = false;
   const doc = popup();
   const box = input(doc, "all-sites");
@@ -156,7 +157,7 @@ await test("ticking and unticking the box requests and hands back the permission
 
 // A dismissed permission prompt must snap the checkbox back — a ticked box the
 // browser never honoured would be a lie about what Jiffy can reach.
-await test("a dismissed permission prompt snaps the checkbox back", async () => {
+test("a dismissed permission prompt snaps the checkbox back", async () => {
   granted = false;
   grantRequest = false;
   const doc = popup();

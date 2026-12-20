@@ -9,7 +9,8 @@
 // meaningfully exercise.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import type { FrameSource } from "../engine/frameSource.ts";
 import type { Engine, EngineState } from "../engine/types.ts";
@@ -124,19 +125,19 @@ const source = deferredSource([0, 4]);
 const overlay = createOverlay(img, engine, source);
 
 // Each case builds on the frame the one before it left the engine and overlay on.
-await test("frames reach the canvas in order", async (t) => {
-  await t.test("the canvas takes its buffer size from the source", () => {
+describe("frames reach the canvas in order", () => {
+  test("the canvas takes its buffer size from the source", () => {
     assert.equal(overlay.canvas.width, 8, "drawing buffer width comes from the source");
     assert.equal(overlay.canvas.height, 4, "drawing buffer height comes from the source");
   });
 
   // Frame 0 is a keyframe, so the initial paint has already happened by the time
   // createOverlay returns — no waiting for a microtask.
-  await t.test("a resident frame paints synchronously", () => {
+  test("a resident frame paints synchronously", () => {
     assert.deepEqual(drawn, [{ resident: 0 }], "the initial frame paints immediately");
   });
 
-  await t.test("a recomposited frame paints when it arrives", async () => {
+  test("a recomposited frame paints when it arrives", async () => {
     drawn.length = 0;
     engine.emit(1);
     assert.deepEqual(drawn, [], "nothing painted while the frame is still being built");
@@ -147,7 +148,7 @@ await test("frames reach the canvas in order", async (t) => {
 
   // Scrubbing fast asks for several frames at once; whichever resolves, only the
   // one the engine is actually on may reach the canvas.
-  await t.test("a stale frame is dropped", async () => {
+  test("a stale frame is dropped", async () => {
     drawn.length = 0;
     engine.emit(2);
     engine.emit(3);
@@ -157,7 +158,7 @@ await test("frames reach the canvas in order", async (t) => {
     assert.deepEqual(drawn, [{ recomposited: 3 }], "only the newest requested frame paints");
   });
 
-  await t.test("a resident frame requested after a pending one also wins", async () => {
+  test("a resident frame requested after a pending one also wins", async () => {
     drawn.length = 0;
     engine.emit(5);
     engine.emit(4); // resident → paints straight away
@@ -167,7 +168,7 @@ await test("frames reach the canvas in order", async (t) => {
     assert.deepEqual(drawn, [{ resident: 4 }], "the superseded async frame is dropped");
   });
 
-  await t.test("nothing paints after teardown", async () => {
+  test("nothing paints after teardown", async () => {
     drawn.length = 0;
     engine.emit(6);
     overlay.destroy();
@@ -179,7 +180,7 @@ await test("frames reach the canvas in order", async (t) => {
 });
 
 // A rejected frame (a source closed mid-flight) must not throw into the console.
-await test("a rejected frame doesn't throw into the console", async () => {
+test("a rejected frame doesn't throw into the console", async () => {
   const rejecting = {
     width: 2,
     height: 2,
@@ -196,7 +197,7 @@ await test("a rejected frame doesn't throw into the console", async () => {
 // The canvas covers the img, so the original has to go; doing it with `opacity`
 // meant writing to the property lazy-loaders and hover rules animate, and then
 // putting a stale value back at teardown.
-await test("the img is hidden with visibility, not opacity", async () => {
+test("the img is hidden with visibility, not opacity", async () => {
   const styled = document.createElement("img");
   styled.style.setProperty("opacity", "0.25");
   document.body.appendChild(styled);
@@ -228,7 +229,7 @@ await test("the img is hidden with visibility, not opacity", async () => {
   assert.equal(styled.style.getPropertyValue("opacity"), "1", "the page's own opacity survives");
 });
 
-await test("an inline visibility the page set itself is restored, priority included", () => {
+test("an inline visibility the page set itself is restored, priority included", () => {
   const hidden = document.createElement("img");
   hidden.style.setProperty("visibility", "collapse", "important");
   document.body.appendChild(hidden);
@@ -245,7 +246,7 @@ await test("an inline visibility the page set itself is restored, priority inclu
 
 // The engine keeps advancing while the image is scrolled away, but no frame is
 // fetched or painted until it can be seen again, and then only the current one.
-await test("an off-screen player doesn't draw", () => {
+test("an off-screen player doesn't draw", () => {
   const far = document.createElement("img");
   document.body.appendChild(far);
   const farEngine = fakeEngine();

@@ -11,7 +11,8 @@
 // Run: `npm test`.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { containingBlockOrigin, createHost } from "./host.ts";
 
@@ -62,8 +63,8 @@ setRect(outer, { left: 100, top: 50 });
 setRect(inner, { left: 200, top: 150 });
 
 // Each case restyles the ancestors the one before it left behind.
-await test("which ancestors establish a containing block", async (t) => {
-  await t.test("with no positioned ancestor, left/top are page coordinates already", () => {
+describe("which ancestors establish a containing block", () => {
+  test("with no positioned ancestor, left/top are page coordinates already", () => {
     assert.deepEqual(
       containingBlockOrigin(host),
       { x: 0, y: 0 },
@@ -71,7 +72,7 @@ await test("which ancestors establish a containing block", async (t) => {
     );
   });
 
-  await t.test("the origin is the containing block's padding box, scroll included", () => {
+  test("the origin is the containing block's padding box, scroll included", () => {
     // `position: relative` on an ancestor — the common case this correction exists
     // for: the origin moves to that element's padding box, in page coordinates.
     setStyle(inner, { position: "relative", borderLeftWidth: "3px", borderTopWidth: "5px" });
@@ -82,7 +83,7 @@ await test("which ancestors establish a containing block", async (t) => {
     );
   });
 
-  await t.test("the walk stops at the first containing block it meets", () => {
+  test("the walk stops at the first containing block it meets", () => {
     // The NEAREST such ancestor wins, not the outermost.
     setStyle(outer, { position: "absolute" });
     assert.deepEqual(
@@ -92,7 +93,7 @@ await test("which ancestors establish a containing block", async (t) => {
     );
   });
 
-  await t.test("every containing-block property makes an ancestor the containing block", () => {
+  test("every containing-block property makes an ancestor the containing block", () => {
     // Everything that promotes an element to a containing block for fixed
     // descendants does the same for absolute ones. Each is checked on its own so a
     // missed property can't hide behind a neighbour.
@@ -119,7 +120,7 @@ await test("which ancestors establish a containing block", async (t) => {
     }
   });
 
-  await t.test("look-alike properties leave the initial containing block in place", () => {
+  test("look-alike properties leave the initial containing block in place", () => {
     // …and things that only look like they might.
     for (const [property, value] of [
       ["contain", "size"],
@@ -138,7 +139,7 @@ await test("which ancestors establish a containing block", async (t) => {
     }
   });
 
-  await t.test("an unreported property is not mistaken for a containing block", () => {
+  test("an unreported property is not mistaken for a containing block", () => {
     // jsdom (and any UA that reports nothing for a property it doesn't support)
     // resolves these to "" rather than "none"; an empty value must read as absent.
     setStyle(inner, { position: "", transform: "", filter: "", contain: "", willChange: "" });
@@ -151,12 +152,12 @@ await test("which ancestors establish a containing block", async (t) => {
 });
 
 // Each case uses the hosts the ones before it created.
-await test("where a host is attached, and what it exposes", async (t) => {
-  styles.clear();
+describe("where a host is attached, and what it exposes", () => {
+  beforeAll(() => styles.clear());
   let absolute: ReturnType<typeof createHost>;
   let fixed: ReturnType<typeof createHost>;
 
-  await t.test("an absolute host hangs off <html> behind a closed root", () => {
+  test("an absolute host hangs off <html> behind a closed root", () => {
     absolute = createHost({ position: "absolute", zIndex: "5", mode: "closed" });
     assert.equal(
       absolute.host.parentElement,
@@ -172,7 +173,7 @@ await test("where a host is attached, and what it exposes", async (t) => {
     assert.equal(absolute.host.style.pointerEvents, "", "pointer events are left alone by default");
   });
 
-  await t.test("an absolute host is placed in page coordinates", () => {
+  test("an absolute host is placed in page coordinates", () => {
     // No ancestor of <html> can establish a containing block, so page coordinates
     // pass straight through.
     absolute.place(120, 340);
@@ -180,7 +181,7 @@ await test("where a host is attached, and what it exposes", async (t) => {
     assert.equal(absolute.host.style.top, "340px");
   });
 
-  await t.test("a fixed host stays in <body> behind an open root", () => {
+  test("a fixed host stays in <body> behind an open root", () => {
     fixed = createHost({
       position: "fixed",
       zIndex: "9",
@@ -201,14 +202,14 @@ await test("where a host is attached, and what it exposes", async (t) => {
     );
   });
 
-  await t.test("a fixed host is placed in viewport coordinates", () => {
+  test("a fixed host is placed in viewport coordinates", () => {
     // A fixed host is placed in viewport coordinates: no correction, no scroll.
     fixed.place(120, 340);
     assert.equal(fixed.host.style.left, "120px");
     assert.equal(fixed.host.style.top, "340px");
   });
 
-  await t.test("remove() takes the host out of the page", () => {
+  test("remove() takes the host out of the page", () => {
     absolute.remove();
     fixed.remove();
     assert.equal(absolute.host.isConnected, false, "remove() takes the host out of the page");
@@ -217,10 +218,11 @@ await test("where a host is attached, and what it exposes", async (t) => {
 });
 
 // Both cases run with <body> taken out of the page; it goes back at the end.
-await test("a fixed host skips a missing or frameset body", async (t) => {
+describe("a fixed host skips a missing or frameset body", () => {
   const body = document.body;
+  afterAll(() => document.documentElement.appendChild(body));
 
-  await t.test("without a <body>, a fixed host goes on the root", () => {
+  test("without a <body>, a fixed host goes on the root", () => {
     // Not every document has a <body>. Without one (an SVG or XML document), a
     // fixed host goes on the root element rather than throwing.
     body.remove();
@@ -230,7 +232,7 @@ await test("a fixed host skips a missing or frameset body", async (t) => {
     bodiless.remove();
   });
 
-  await t.test("a <frameset> body is skipped the same way", () => {
+  test("a <frameset> body is skipped the same way", () => {
     // In a frameset, `document.body` is the <frameset>, which draws no other
     // children, so it is skipped the same way.
     const frameset = document.createElement("frameset");
@@ -241,6 +243,4 @@ await test("a fixed host skips a missing or frameset body", async (t) => {
     framed.remove();
     frameset.remove();
   });
-
-  document.documentElement.appendChild(body);
 });

@@ -7,7 +7,8 @@
 // Run: `npm test`.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { afterAll, describe, test } from "vitest";
 
 import { showToast } from "./toast.ts";
 
@@ -39,8 +40,8 @@ const toast = showToast(120, 40);
 const host = hosts()[0]!;
 
 // Each case drives the same toast on from where the one before left it.
-await test("a toast from creation to auto-dismiss", async (t) => {
-  await t.test("creation anchors a fixed host at the point", () => {
+describe("a toast from creation to auto-dismiss", () => {
+  test("creation anchors a fixed host at the point", () => {
     assert.equal(hosts().length, 1, "one toast host attached to <body>");
     assert.equal((host as HTMLElement).style.position, "fixed", "host is viewport-fixed");
     assert.equal((host as HTMLElement).style.left, "120px", "anchored at clientX");
@@ -51,7 +52,7 @@ await test("a toast from creation to auto-dismiss", async (t) => {
   // The toast is the pick flow's only report, so a screen reader has to hear it.
   // The region sits on the label, not the box, so the ✕ coming and going doesn't
   // re-announce the message beside it.
-  await t.test("the message is a live region", () => {
+  test("the message is a live region", () => {
     const label = host.shadowRoot!.querySelector("span")!;
     assert.equal(label.getAttribute("role"), "status", "the message is a status region");
     assert.equal(label.getAttribute("aria-live"), "polite", "announced politely, not assertively");
@@ -62,14 +63,14 @@ await test("a toast from creation to auto-dismiss", async (t) => {
     );
   });
 
-  await t.test("set() writes text into the shadow box", () => {
+  test("set() writes text into the shadow box", () => {
     toast.set("Loading…");
     assert.equal(boxText(host), "Loading…", "set() updates the message");
     toast.set("Not an animated image");
     assert.equal(boxText(host), "Not an animated image", "set() replaces the text");
   });
 
-  await t.test("auto-dismiss removes the host after the delay fires", () => {
+  test("auto-dismiss removes the host after the delay fires", () => {
     assert.equal(timers.size, 0, "no timer pending before an auto-dismiss set");
     toast.set("Couldn't load this image", 2500);
     assert.equal(timers.size, 1, "auto-dismiss schedules a timer");
@@ -78,13 +79,13 @@ await test("a toast from creation to auto-dismiss", async (t) => {
     assert.equal(hosts().length, 0, "host removed when the auto-dismiss fires");
   });
 
-  await t.test("set() after removal is a no-op (no resurrection)", () => {
+  test("set() after removal is a no-op (no resurrection)", () => {
     toast.set("late");
     assert.equal(hosts().length, 0, "set() after dismissal does not re-add a host");
   });
 });
 
-await test("explicit dismiss() is idempotent and clears a pending timer", () => {
+test("explicit dismiss() is idempotent and clears a pending timer", () => {
   const toast2 = showToast(0, 0);
   toast2.set("Loading…", 2000);
   assert.equal(hosts().length, 1, "second toast mounted");
@@ -98,7 +99,7 @@ await test("explicit dismiss() is idempotent and clears a pending timer", () => 
 
 // A "loading" set with no timer after an auto-dismiss set must clear the old
 // timer, so the earlier dismissal can't fire and yank a still-live toast.
-await test("re-setting cancels the previous timer (no stale dismissal)", () => {
+test("re-setting cancels the previous timer (no stale dismissal)", () => {
   const toast3 = showToast(0, 0);
   toast3.set("Not animated", 2000);
   assert.equal(timers.size, 1, "auto-dismiss armed");
@@ -108,7 +109,7 @@ await test("re-setting cancels the previous timer (no stale dismissal)", () => {
   toast3.dismiss();
 });
 
-await test("the cancel button is only present when onCancel is supplied", () => {
+test("the cancel button is only present when onCancel is supplied", () => {
   const plain = showToast(0, 0);
   const plainHost = hosts().at(-1)!;
   assert.equal(
@@ -120,10 +121,10 @@ await test("the cancel button is only present when onCancel is supplied", () => 
 });
 
 // The second case reads the onCancel count the first one left behind.
-await test("the cancel button", async (t) => {
+describe("the cancel button", () => {
   let cancelled = 0;
 
-  await t.test("clicking it dismisses and fires onCancel once", () => {
+  test("clicking it dismisses and fires onCancel once", () => {
     const cancellable = showToast(10, 10, () => cancelled++);
     const cancelHost = hosts().at(-1)!;
     cancellable.set("Loading…");
@@ -144,7 +145,7 @@ await test("the cancel button", async (t) => {
 
   // The loading toast is reused for the not-animated/too-large/error messages, so
   // the ✕ has to come off with the pick it would have cancelled.
-  await t.test("hideCancel: an outcome leaves nothing to cancel", () => {
+  test("hideCancel: an outcome leaves nothing to cancel", () => {
     const settled = showToast(0, 0, () => cancelled++);
     const settledHost = hosts().at(-1)!;
     settled.set("Loading…");
@@ -164,7 +165,7 @@ await test("the cancel button", async (t) => {
   });
 });
 
-await test("hideCancel on a toast that never had a ✕ is a no-op", () => {
+test("hideCancel on a toast that never had a ✕ is a no-op", () => {
   const noCancel = showToast(0, 0);
   noCancel.hideCancel();
   noCancel.set("Not an animated image");
@@ -176,5 +177,7 @@ await test("hideCancel on a toast that never had a ✕ is a no-op", () => {
   noCancel.dismiss();
 });
 
-globalThis.setTimeout = realSetTimeout;
-globalThis.clearTimeout = realClearTimeout;
+afterAll(() => {
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
+});

@@ -5,7 +5,8 @@
 // ./index and are tested in index.test.ts.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import { DecodeBudgetError, UnsupportedFormatError } from "../engine/types.ts";
 import { createController } from "./controller.ts";
@@ -69,10 +70,10 @@ const ctrl = createController(deps);
 
 // These cases share one controller and the stub counters above; each builds on
 // what the one before it left registered.
-await test("the shared controller registers, de-duplicates and tears down players", async (t) => {
+describe("the shared controller registers, de-duplicates and tears down players", () => {
   const gif = imgWith("http://x/a.gif");
 
-  await t.test("an image is enhanced with an overlay and controls", async () => {
+  test("an image is enhanced with an overlay and controls", async () => {
     await ctrl.processImage(gif);
     assert.equal(overlays, 1, "overlay created");
     assert.equal(controls, 1, "controls mounted");
@@ -80,13 +81,13 @@ await test("the shared controller registers, de-duplicates and tears down player
     assert.equal(ctrl.instances.size, 1, "instance registered");
   });
 
-  await t.test("the same element is not processed twice", async () => {
+  test("the same element is not processed twice", async () => {
     await ctrl.processImage(gif);
     assert.equal(overlays, 1, "same element not processed twice");
     assert.equal(ctrl.instances.size, 1);
   });
 
-  await t.test("a single-frame image is skipped and its source closed", async () => {
+  test("a single-frame image is skipped and its source closed", async () => {
     frameCount = 1;
     closedSources = 0;
     await ctrl.processImage(imgWith("http://x/single.gif"));
@@ -95,7 +96,7 @@ await test("the shared controller registers, de-duplicates and tears down player
     assert.equal(closedSources, 1, "the skipped single-frame image's frame source is closed");
   });
 
-  await t.test("per-element teardown destroys the overlay and closes the source", async () => {
+  test("per-element teardown destroys the overlay and closes the source", async () => {
     frameCount = 3;
     closedSources = 0;
     ctrl.teardown(gif);
@@ -105,7 +106,7 @@ await test("the shared controller registers, de-duplicates and tears down player
     assert.equal(closedSources, 1, "the torn-down instance's frame source is closed");
   });
 
-  await t.test("several instances are enhanced and torn down together", async () => {
+  test("several instances are enhanced and torn down together", async () => {
     frameCount = 3;
     await ctrl.processImage(imgWith("http://x/1.gif"));
     await ctrl.processImage(imgWith("http://x/2.webp"));
@@ -116,7 +117,7 @@ await test("the shared controller registers, de-duplicates and tears down player
     assert.equal(ctrl.instances.size, 0, "everything torn down");
   });
 
-  await t.test("reconcile tears down players whose img left the dom", async () => {
+  test("reconcile tears down players whose img left the dom", async () => {
     const live = imgWith("http://x/live.gif");
     document.body.appendChild(live);
     await ctrl.processImage(live);
@@ -129,7 +130,7 @@ await test("the shared controller registers, de-duplicates and tears down player
     assert.equal(destroyed, destroyedBefore + 1, "overlay destroyed on reconcile");
   });
 
-  await t.test("the removal watcher auto-attaches while players are live", async () => {
+  test("the removal watcher auto-attaches while players are live", async () => {
     // No manual observe() call: enhancing an image must lazily start the watcher,
     // and a later removal is reconciled automatically (debounced via microtask).
     const watched = imgWith("http://x/watched.gif");
@@ -142,7 +143,7 @@ await test("the shared controller registers, de-duplicates and tears down player
     assert.equal(ctrl.instances.size, 0, "watcher tore down the removed image");
   });
 
-  await t.test("the watcher detaches when idle and re-attaches on the next enhance", async () => {
+  test("the watcher detaches when idle and re-attaches on the next enhance", async () => {
     // The watcher detaches when the registry empties and re-attaches on the next
     // enhance, so the idle→active→idle→active cycle keeps reconciling removals.
     const again = imgWith("http://x/again.gif");
@@ -160,7 +161,7 @@ await test("the shared controller registers, de-duplicates and tears down player
 // A teardown() while decode is still running must abort the signal handed to
 // decode (so its loop can bail), report no ready/error status, drop any late
 // result, and leave no instance behind.
-await test("cancel aborts an in-flight load", async () => {
+test("cancel aborts an in-flight load", async () => {
   let capturedSignal: AbortSignal | undefined;
   let resolveDecode: (v: unknown) => void = () => {};
   const statuses: string[] = [];
@@ -224,7 +225,7 @@ await test("cancel aborts an in-flight load", async () => {
   assert.equal(closed, 1, "a late decode result's frame source is closed, not leaked");
 });
 
-await test("teardownAll aborts in-flight loads", async () => {
+test("teardownAll aborts in-flight loads", async () => {
   let capturedSignal: AbortSignal | undefined;
   const allDeps = {
     fetchBytes: async () => new ArrayBuffer(8),
@@ -257,7 +258,7 @@ await test("teardownAll aborts in-flight loads", async () => {
 // distinct status, not a generic error, so the toast can say so — with the size
 // the decoder measured, formatted here so the content script needn't import the
 // engine to render it.
-await test('an over-budget decode reports "too-large"', async () => {
+test('an over-budget decode reports "too-large"', async () => {
   const statuses: string[] = [];
   let reported: string | undefined;
   const budgetDeps = {
@@ -296,7 +297,7 @@ await test('an over-budget decode reports "too-large"', async () => {
 // the browser animates it in the page — only Jiffy can't drive it — so this
 // reports as its own outcome, carrying the format name for the toast, rather
 // than as the generic error.
-await test('a format this browser can\'t decode reports "unsupported"', async () => {
+test('a format this browser can\'t decode reports "unsupported"', async () => {
   const statuses: string[] = [];
   let reported: string | undefined;
   const unsupportedDeps = {
@@ -337,7 +338,7 @@ await test('a format this browser can\'t decode reports "unsupported"', async ()
 // "torn down" and silently drops its frames — the user picks and gets nothing.
 // Keyed by identity, the stale pipeline sees the map is no longer its own and
 // stays out of the way.
-await test("cancel then immediately re-pick the same image", async () => {
+test("cancel then immediately re-pick the same image", async () => {
   const stale: string[] = [];
   const fresh: string[] = [];
   let failFirstFetch!: (err: unknown) => void;
@@ -395,7 +396,7 @@ await test("cancel then immediately re-pick the same image", async () => {
 // overlay is tied to the bytes we decoded, so once the <img> has loaded a
 // different URL the instance must go rather than paint the old animation over
 // the new image (which the overlay's `visibility: hidden` would keep hidden).
-await test("a change of source tears the overlay down", async () => {
+test("a change of source tears the overlay down", async () => {
   const swapCtrl = createController(deps);
   const swap = imgWith("http://x/first.gif");
   document.body.appendChild(swap);
@@ -438,7 +439,7 @@ await test("a change of source tears the overlay down", async () => {
 // frame source must be closed; otherwise the page's image stays hidden under a
 // frozen canvas with no ✕, and with nothing registered a re-pick would stack a
 // second overlay on top.
-await test("a throw while mounting undoes the steps that already ran", async () => {
+test("a throw while mounting undoes the steps that already ran", async () => {
   const statuses: string[] = [];
   let created = 0;
   let destroyedHere = 0;
@@ -499,7 +500,7 @@ await test("a throw while mounting undoes the steps that already ran", async () 
 // The step before the controls: nothing has been put on the page yet that the
 // unwind could miss, but the frame source is already open and must be closed,
 // and the image must be pickable again.
-await test("a throw from the overlay itself leaves nothing behind", async () => {
+test("a throw from the overlay itself leaves nothing behind", async () => {
   const statuses: string[] = [];
   let closedHere = 0;
   let mounted = 0;
@@ -556,7 +557,7 @@ await test("a throw from the overlay itself leaves nothing behind", async () => 
   document.body.replaceChildren();
 });
 
-await test("a throw from the engine still closes the frame source", async () => {
+test("a throw from the engine still closes the frame source", async () => {
   let closedHere = 0;
   let created = 0;
   const engineFailDeps = {

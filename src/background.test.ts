@@ -9,7 +9,8 @@
 // `browser` has to exist before the module body runs, so the fake runtime is
 // installed first and background.ts is imported dynamically below.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import { FETCH_PORT } from "./messages.ts";
 import type { FetchGifEvent } from "./messages.ts";
@@ -119,14 +120,14 @@ const flush = async (): Promise<void> => {
 // listeners added during that first turn are re-registered. Registering from
 // inside a callback (or after an await) would work in testing and then quietly
 // stop working once the page had been suspended once.
-await test("listeners are registered at the top level", () => {
+test("listeners are registered at the top level", () => {
   assert.equal(onMessageListeners.length, 1, "one runtime.onMessage listener, registered on load");
   assert.equal(onConnectListeners.length, 1, "one runtime.onConnect listener, registered on load");
 });
 const onMessage = onMessageListeners[0]!;
 const onConnect = onConnectListeners[0]!;
 
-await test("PICK_ENDED is relayed to every frame of the sending tab", () => {
+test("PICK_ENDED is relayed to every frame of the sending tab", () => {
   const result = onMessage({ type: "PICK_ENDED" }, { tab: { id: 7 } });
   assert.deepEqual(
     sent,
@@ -139,10 +140,10 @@ await test("PICK_ENDED is relayed to every frame of the sending tab", () => {
 });
 
 // Each case builds on the `sent` list the one before it left behind.
-await test("only PICK_ENDED from a tab is broadcast", async (t) => {
+describe("only PICK_ENDED from a tab is broadcast", () => {
   // Returning a value here would claim the message and starve any other listener,
   // and a truthy return would hold the reply channel open forever.
-  await t.test("anything else is left alone", () => {
+  test("anything else is left alone", () => {
     sent.length = 0;
     for (const message of [
       { type: "EXIT_PICK" },
@@ -162,12 +163,12 @@ await test("only PICK_ENDED from a tab is broadcast", async (t) => {
 
   // PICK_ENDED from an extension page (the popup) has no tab id; sendMessage
   // would throw on `undefined`.
-  await t.test("a sender with no tab has nothing to broadcast to", () => {
+  test("a sender with no tab has nothing to broadcast to", () => {
     onMessage({ type: "PICK_ENDED" }, {});
     assert.deepEqual(sent, [], "a tab-less sender is dropped, not passed on as undefined");
   });
 
-  await t.test("a frame that went away mid-pick doesn't reject into the console", async () => {
+  test("a frame that went away mid-pick doesn't reject into the console", async () => {
     sendFails = true;
     onMessage({ type: "PICK_ENDED" }, { tab: { id: 9 } });
     await flush();
@@ -176,13 +177,13 @@ await test("only PICK_ENDED from a tab is broadcast", async (t) => {
   });
 });
 
-await test("only the fetch port is claimed", () => {
+test("only the fetch port is claimed", () => {
   const other = new FakePort("some-other-extension-port");
   onConnect(other);
   assert.equal(other.listenerCount, 0, "a port with another name is left for its owner");
 });
 
-await test("the fetch port streams the bytes back", async () => {
+test("the fetch port streams the bytes back", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });
   onConnect(port);
@@ -211,7 +212,7 @@ await test("the fetch port streams the bytes back", async () => {
 // The page's origin is passed through for the private-network guard.
 // A public page must not use the background as a proxy into the user's own
 // network...
-await test("a public page can't reach a private target", async () => {
+test("a public page can't reach a private target", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "https://example.com/page.html" });
   onConnect(port);
@@ -226,7 +227,7 @@ await test("a public page can't reach a private target", async () => {
 });
 // ...but a page already on a private host can reach its own network, and the
 // only thing that tells the two apart is `port.sender.url` being passed on.
-await test("a private page can still reach its own network", async () => {
+test("a private page can still reach its own network", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "http://localhost:8080/page.html" });
   onConnect(port);
@@ -242,7 +243,7 @@ await test("a private page can still reach its own network", async () => {
 
 // This is what the loading toast's ✕ does. Without the abort the transfer would
 // run to completion with nobody listening, holding the bytes and the socket.
-await test("disconnecting aborts the download for real", async () => {
+test("disconnecting aborts the download for real", async () => {
   fetched = [];
   releaseFetch = () => {};
   const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });
@@ -260,7 +261,7 @@ await test("disconnecting aborts the download for real", async () => {
 
 // postMessage throws once the other end is gone; swallowing that and carrying on
 // would read the whole body into a void.
-await test("a port that dies mid-transfer stops the transfer", async () => {
+test("a port that dies mid-transfer stops the transfer", async () => {
   fetched = [];
   releaseFetch = () => {};
   const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });

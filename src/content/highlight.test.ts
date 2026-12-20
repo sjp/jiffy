@@ -7,7 +7,8 @@
 // Run: `npm test`.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import { createHighlight } from "./highlight.ts";
 
@@ -19,8 +20,8 @@ const highlight = createHighlight();
 const host = (hosts() as HTMLElement[])[0]!;
 
 // Each case drives the same highlight on from where the one before left it.
-await test("the highlight box through its lifecycle", async (t) => {
-  await t.test("creation: mounted but invisible until there's something to point at", () => {
+describe("the highlight box through its lifecycle", () => {
+  test("creation: mounted but invisible until there's something to point at", () => {
     assert.equal(hosts().length, 1, "one highlight host attached to <body>");
     assert.equal(
       host.style.position,
@@ -33,7 +34,7 @@ await test("the highlight box through its lifecycle", async (t) => {
     assert.match(label(host)?.textContent ?? "", /Esc to cancel/, "the label spells out the exit");
   });
 
-  await t.test("show() positions the host over the candidate's box", () => {
+  test("show() positions the host over the candidate's box", () => {
     highlight.show({ top: 120, left: 40, width: 300, height: 200 });
     assert.equal(host.style.display, "block", "show() reveals the box");
     assert.equal(host.style.left, "40px", "left edge tracks the rect");
@@ -43,7 +44,7 @@ await test("the highlight box through its lifecycle", async (t) => {
     assert.equal(label(host)?.classList.contains("inside"), false, "room above → label sits above");
   });
 
-  await t.test("a candidate flush with the top of the viewport keeps its label on screen", () => {
+  test("a candidate flush with the top of the viewport keeps its label on screen", () => {
     highlight.show({ top: 2, left: 0, width: 100, height: 100 });
     assert.equal(label(host)?.classList.contains("inside"), true, "no room above → label moves in");
 
@@ -52,7 +53,7 @@ await test("the highlight box through its lifecycle", async (t) => {
     assert.equal(label(host)?.classList.contains("inside"), false, "the inset is not sticky");
   });
 
-  await t.test("hide() leaves the box mounted and reusable", () => {
+  test("hide() leaves the box mounted and reusable", () => {
     highlight.hide();
     assert.equal(host.style.display, "none", "hide() takes the box off screen");
     assert.equal(hosts().length, 1, "hide() keeps the host for the next candidate");
@@ -60,7 +61,7 @@ await test("the highlight box through its lifecycle", async (t) => {
     assert.equal(host.style.display, "block", "a hidden box shows again");
   });
 
-  await t.test("destroy() removes it for good, and is idempotent", () => {
+  test("destroy() removes it for good, and is idempotent", () => {
     highlight.destroy();
     assert.equal(hosts().length, 0, "destroy() removes the host");
     highlight.destroy(); // must not throw or remove someone else's node

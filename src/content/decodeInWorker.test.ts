@@ -14,7 +14,8 @@
 // Run: `npm test`.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 import { gifBytes } from "../test/gifFixture.ts";
@@ -142,7 +143,7 @@ const decodedReply = {
 const black: [number, number, number, number] = [0, 0, 0, 255];
 const white: [number, number, number, number] = [255, 255, 255, 255];
 
-await test("a finished decode comes back and hydrates", async () => {
+test("a finished decode comes back and hydrates", async () => {
   const promise = decodeInWorker(gifBytes());
   await settled();
   const worker = latest();
@@ -173,7 +174,7 @@ await test("a finished decode comes back and hydrates", async () => {
 });
 
 // Failures keep their type across the wire.
-await test("a not-animated reply rethrows as NotAnimatedError", async () => {
+test("a not-animated reply rethrows as NotAnimatedError", async () => {
   const promise = decodeInWorker(gifBytes());
   await settled();
   latest().reply({ ok: false, failure: { kind: "not-animated", message: "not animated" } });
@@ -184,7 +185,7 @@ await test("a not-animated reply rethrows as NotAnimatedError", async () => {
   );
 });
 
-await test("a too-large reply rethrows as DecodeBudgetError, size intact", async () => {
+test("a too-large reply rethrows as DecodeBudgetError, size intact", async () => {
   const promise = decodeInWorker(gifBytes());
   await settled();
   latest().reply({
@@ -198,7 +199,7 @@ await test("a too-large reply rethrows as DecodeBudgetError, size intact", async
   );
 });
 
-await test("a format the worker can't hand back is decoded on this thread", async () => {
+test("a format the worker can't hand back is decoded on this thread", async () => {
   const promise = decodeInWorker(gifBytes());
   await settled();
   const worker = latest();
@@ -212,7 +213,7 @@ await test("a format the worker can't hand back is decoded on this thread", asyn
 // Nothing on this thread would do any better, so the client rebuilds the typed
 // error (structured clone dropped the subclass) and lets the toast name the
 // format instead of quietly falling back and failing again.
-await test("a format the browser can't decode is rethrown, not retried", async () => {
+test("a format the browser can't decode is rethrown, not retried", async () => {
   const promise = decodeInWorker(gifBytes());
   await settled();
   latest().reply({
@@ -234,7 +235,7 @@ await test("a format the browser can't decode is rethrown, not retried", async (
 // decoded here, by its own decoder. Node has no ImageDecoder, so that decoder
 // refuses it the way Firefox for Android does, which is enough to show the
 // AVIF decoder ran and no worker was spawned.
-await test("an animated AVIF never goes to the worker", async () => {
+test("an animated AVIF never goes to the worker", async () => {
   // A bare `ftyp` box with the animated-AVIF major brand, `avis`.
   const avif = new Uint8Array(16);
   avif.set([0, 0, 0, 16]);
@@ -248,7 +249,7 @@ await test("an animated AVIF never goes to the worker", async () => {
   assert.equal(FakeWorker.spawned.length, before, "no worker is spawned for an AVIF");
 });
 
-await test("cancelling terminates the worker", async () => {
+test("cancelling terminates the worker", async () => {
   const ac = new AbortController();
   const promise = decodeInWorker(gifBytes(), ac.signal);
   await settled();
@@ -262,7 +263,7 @@ await test("cancelling terminates the worker", async () => {
   assert.equal(worker.terminated, true, "aborting terminates the worker mid-decode");
 });
 
-await test("a reply that can't be cloned across settles, rather than hanging", async () => {
+test("a reply that can't be cloned across settles, rather than hanging", async () => {
   const promise = decodeInWorker(gifBytes());
   await settled();
   const worker = latest();
@@ -275,8 +276,8 @@ await test("a reply that can't be cloned across settles, rather than hanging", a
 });
 
 // The second case builds on the crash the first one causes.
-await test("a worker that dies mid-decode falls back, and is still trusted", async (t) => {
-  await t.test("a dead worker falls back to decoding here", async () => {
+describe("a worker that dies mid-decode falls back, and is still trusted", () => {
+  test("a dead worker falls back to decoding here", async () => {
     const promise = decodeInWorker(gifBytes());
     await settled();
     const worker = latest();
@@ -288,7 +289,7 @@ await test("a worker that dies mid-decode falls back, and is still trusted", asy
     result.source.close();
   });
 
-  await t.test("the next decode gets a worker again", async () => {
+  test("the next decode gets a worker again", async () => {
     // One worker crashing says nothing about whether workers run here, so the
     // next decode gets one again.
     const before = FakeWorker.spawned.length;
@@ -306,8 +307,8 @@ await test("a worker that dies mid-decode falls back, and is still trusted", asy
 // it can still be fetched and run from a `blob:` URL of the page's own origin —
 // in the same decode, since the refusal costs nothing to discover.
 // The second case reuses the blob URL the first one made.
-await test("an extension URL the browser refuses falls through to a blob URL", async (t) => {
-  await t.test("the same decode retries from a blob URL", async () => {
+describe("an extension URL the browser refuses falls through to a blob URL", () => {
+  test("the same decode retries from a blob URL", async () => {
     FakeWorker.refuse = "test-extension://";
     const before = FakeWorker.spawned.length;
     const promise = decodeInWorker(gifBytes());
@@ -325,7 +326,7 @@ await test("an extension URL the browser refuses falls through to a blob URL", a
     result.source.close();
   });
 
-  await t.test("the next decode reuses the blob URL", async () => {
+  test("the next decode reuses the blob URL", async () => {
     // The blob URL outlives the worker built from it, so the next decode reuses
     // it rather than fetching and wrapping the bundle all over again.
     const promise = decodeInWorker(gifBytes());
@@ -343,8 +344,8 @@ await test("an extension URL the browser refuses falls through to a blob URL", a
 // With the blob URL already the last resort, this is the sticky failure that
 // ends worker use altogether, so it goes last (see decodeInWorker).
 // The second case checks the give-up the first one triggers.
-await test("a worker that never announces itself is given up on", async (t) => {
-  await t.test("a worker that never starts falls back to this thread", async () => {
+describe("a worker that never announces itself is given up on", () => {
+  test("a worker that never starts falls back to this thread", async () => {
     const realSetTimeout = globalThis.setTimeout;
     let expire: (() => void) | undefined;
     globalThis.setTimeout = ((fn: () => void) => {
@@ -368,7 +369,7 @@ await test("a worker that never announces itself is given up on", async (t) => {
     result.source.close();
   });
 
-  await t.test("once given up on, no further workers are spawned", async () => {
+  test("once given up on, no further workers are spawned", async () => {
     const before = FakeWorker.spawned.length;
     const result = await decodeInWorker(gifBytes());
     await settled();

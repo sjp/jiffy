@@ -8,7 +8,8 @@
 // Run: `npm test`.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import {
   accumulatedTransform,
@@ -70,7 +71,7 @@ const setRect = (
     ({ ...rect, right: rect.left + rect.width, bottom: rect.top + rect.height }) as DOMRect;
 };
 
-await test("computed transform values parse to their linear part", () => {
+test("computed transform values parse to their linear part", () => {
   assert.deepEqual(parseLinear("none"), IDENTITY, "an untransformed element is the identity");
   assert.deepEqual(parseLinear(""), IDENTITY, "a UA that reports nothing is treated as upright");
   assert.deepEqual(
@@ -89,7 +90,7 @@ await test("computed transform values parse to their linear part", () => {
 
 const rotate90 = { a: 0, b: 1, c: -1, d: 0 };
 
-await test("matrices compose with the ancestor's transform applied last", () => {
+test("matrices compose with the ancestor's transform applied last", () => {
   // scale(2) inside a 90° rotation: the scale applies first, the rotation after.
   assert.deepEqual(
     multiply(rotate90, { a: 2, b: 0, c: 0, d: 2 }),
@@ -101,7 +102,7 @@ await test("matrices compose with the ancestor's transform applied last", () => 
   assert.equal(toCssMatrix(rotate90), "matrix(0, 1, -1, 0, 0, 0)", "emitted with a zeroed origin");
 });
 
-await test("the untransformed origin is recovered from the measured rect", () => {
+test("the untransformed origin is recovered from the measured rect", () => {
   // A 100x50 box rotated 90° measures 50x100, and its top-left corner is the image
   // of the box's BOTTOM-left, so the origin sits 50px right of the rect.
   assert.deepEqual(
@@ -122,8 +123,8 @@ container.appendChild(img);
 document.body.appendChild(container);
 
 // Each case restyles the chain the one before it left behind.
-await test("transforms accumulate up the ancestor chain", async (t) => {
-  await t.test("a scaled image in a rotated container gets both transforms", () => {
+describe("transforms accumulate up the ancestor chain", () => {
+  test("a scaled image in a rotated container gets both transforms", () => {
     setStyle(img, { transform: "matrix(2, 0, 0, 2, 0, 0)" });
     setStyle(container, { transform: "matrix(0, 1, -1, 0, 0, 0)" });
     assert.deepEqual(
@@ -133,7 +134,7 @@ await test("transforms accumulate up the ancestor chain", async (t) => {
     );
   });
 
-  await t.test("an ancestor transform alone still counts", () => {
+  test("an ancestor transform alone still counts", () => {
     setStyle(img, { transform: "none" });
     assert.deepEqual(
       accumulatedTransform(img),
@@ -142,17 +143,17 @@ await test("transforms accumulate up the ancestor chain", async (t) => {
     );
   });
 
-  await t.test("an untransformed chain is the identity", () => {
+  test("an untransformed chain is the identity", () => {
     setStyle(container, { transform: "none" });
     assert.deepEqual(accumulatedTransform(img), IDENTITY, "an untransformed chain is the identity");
   });
 
-  await t.test("a 3D ancestor bails out of the whole chain", () => {
+  test("a 3D ancestor bails out of the whole chain", () => {
     setStyle(container, { transform: "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)" });
     assert.equal(accumulatedTransform(img), null, "a 3D ancestor bails out of the whole chain");
   });
 
-  await t.test("an ancestor's perspective bails out", () => {
+  test("an ancestor's perspective bails out", () => {
     setStyle(container, { transform: "none", perspective: "800px" });
     assert.equal(
       accumulatedTransform(img),
@@ -161,7 +162,7 @@ await test("transforms accumulate up the ancestor chain", async (t) => {
     );
   });
 
-  await t.test("our own perspective is not our problem", () => {
+  test("our own perspective is not our problem", () => {
     // Perspective on the image itself only affects ITS children, so it isn't a bail.
     setStyle(container, { transform: "none" });
     setStyle(img, { transform: "none", perspective: "800px" });
@@ -169,7 +170,7 @@ await test("transforms accumulate up the ancestor chain", async (t) => {
   });
 });
 
-await test("the walk steps out of a shadow tree to its host", () => {
+test("the walk steps out of a shadow tree to its host", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const shadowImg = document.createElement("img");
@@ -182,7 +183,7 @@ await test("the walk steps out of a shadow tree to its host", () => {
   );
 });
 
-await test("the untransformed size is the border box, sub-pixel intact", () => {
+test("the untransformed size is the border box, sub-pixel intact", () => {
   setStyle(img, {
     width: "96.5px",
     height: "40px",
@@ -199,7 +200,7 @@ await test("the untransformed size is the border box, sub-pixel intact", () => {
   );
 });
 
-await test("under border-box the resolved size is the border box already", () => {
+test("under border-box the resolved size is the border box already", () => {
   // Under `box-sizing: border-box` the same resolved value already *is* the
   // border box, so putting the padding and borders back on would double-count it.
   setStyle(img, {
@@ -219,7 +220,7 @@ await test("under border-box the resolved size is the border box already", () =>
   );
 });
 
-await test("a size that doesn't resolve falls back to the rounded offset box", () => {
+test("a size that doesn't resolve falls back to the rounded offset box", () => {
   setStyle(img, { width: "auto", height: "auto" });
   Object.defineProperty(img, "offsetWidth", { value: 33, configurable: true });
   Object.defineProperty(img, "offsetHeight", { value: 22, configurable: true });
@@ -231,8 +232,8 @@ await test("a size that doesn't resolve falls back to the rounded offset box", (
 });
 
 // Each case restyles the image or its container from where the one before left it.
-await test("the overlay box follows the image and its transforms", async (t) => {
-  await t.test("an untransformed image takes the plain rect, in page coordinates", () => {
+describe("the overlay box follows the image and its transforms", () => {
+  test("an untransformed image takes the plain rect, in page coordinates", () => {
     setStyle(img, {});
     setRect(img, { left: 200, top: 100, width: 100.5, height: 50 });
     assert.deepEqual(
@@ -242,7 +243,7 @@ await test("the overlay box follows the image and its transforms", async (t) => 
     );
   });
 
-  await t.test("a transformed image is placed by its untransformed box", () => {
+  test("a transformed image is placed by its untransformed box", () => {
     setStyle(img, { transform: "matrix(0, 1, -1, 0, 0, 0)", width: "100px", height: "50px" });
     setRect(img, { left: 200, top: 100, width: 50, height: 100 });
     assert.deepEqual(
@@ -252,13 +253,13 @@ await test("the overlay box follows the image and its transforms", async (t) => 
     );
   });
 
-  await t.test("a chain resolving to identity stays upright", () => {
+  test("a chain resolving to identity stays upright", () => {
     // A transform chain that cancels out is still the cheap, exact path.
     setStyle(container, { transform: "matrix(0, -1, 1, 0, 0, 0)" });
     assert.equal(overlayBox(img).transform, "none", "a chain resolving to identity stays upright");
   });
 
-  await t.test("anything 3D falls back to covering the bounding box", () => {
+  test("anything 3D falls back to covering the bounding box", () => {
     // Anything 3D degrades to the bounding box rather than guessing.
     setStyle(container, { transform: "matrix3d(1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1)" });
     assert.deepEqual(
