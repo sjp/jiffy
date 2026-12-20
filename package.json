@@ -17,7 +17,7 @@
     "format:check": "oxfmt --check",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:smoke": "node scripts/smoke.mjs",
+    "test:smoke": "vitest run --config vitest.smoke.config.ts",
     "pack": "rm -f jiffy-firefox.zip jiffy-chrome.zip && (cd dist-firefox && zip -rX ../jiffy-firefox.zip .) && (cd dist-chrome && zip -rX ../jiffy-chrome.zip .)"
   },
   "dependencies": {

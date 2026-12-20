@@ -28,6 +28,6 @@
        buys the fakes their parameter properties. */
     "erasableSyntaxOnly": false
   },
-  "include": ["src", "types", "vitest.config.ts"],
+  "include": ["src", "smoke", "types", "vitest.config.ts", "vitest.smoke.config.ts"],
   "exclude": []
 }

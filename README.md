@@ -262,7 +262,10 @@ worker's `blob:` fallback, the background fetch port, and where the overlay
 actually lands on a transformed page. Chrome for Testing has no linux-arm64
 build, so on that platform point it at a local browser:
 `JIFFY_SMOKE_CHROME=/usr/bin/chromium npm run test:smoke`. Add
-`JIFFY_SMOKE_HEADFUL=1` to watch it run.
+`JIFFY_SMOKE_HEADFUL=1` to watch it run. It is a Vitest test too, in
+`smoke/smoke.test.ts`, with its own `vitest.smoke.config.ts` so that `npm test`
+never needs a browser. Its tests run in order as the steps of one session, each
+on the page the one before left behind, so `-t` can't pick out a single step.
 
 ### Load your local build
 

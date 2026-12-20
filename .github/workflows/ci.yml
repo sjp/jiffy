@@ -41,7 +41,7 @@ jobs:
   # never slow down (or flake) the fast gate. It builds the Chrome extension,
   # loads it in the oldest Chrome the manifest claims to support, and picks an
   # animated GIF on a fixture page — the only coverage there is for the parts
-  # that only exist in the extension runtime. See scripts/smoke.mjs.
+  # that only exist in the extension runtime. See smoke/smoke.test.ts.
   smoke:
     runs-on: ubuntu-latest
     steps:
