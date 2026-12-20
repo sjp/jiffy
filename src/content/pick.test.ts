@@ -6,6 +6,7 @@
 // what a browser returns), and each element is given the box it's meant to have.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { findImageAtPoint, findImageInStack } from "./pick.ts";
 
@@ -22,8 +23,7 @@ const img = (src = "http://x/a.gif") => {
 };
 const div = () => sized(document.createElement("div"));
 
-// ---- the topmost image in the stack wins ------------------------------------
-{
+await test("the topmost image in the stack wins", () => {
   const overlay = div(); // a stretched link overlay, a caption gradient, …
   const target = img();
   assert.equal(
@@ -40,10 +40,9 @@ const div = () => sized(document.createElement("div"));
   // what the user is looking at.
   const above = img("http://x/top.gif");
   assert.equal(findImageInStack([above, target], 10, 10), above, "the topmost image wins");
-}
+});
 
-// ---- invisible images are skipped -------------------------------------------
-{
+await test("invisible images are skipped", () => {
   const pixel = sized(document.createElement("img"), 0, 0); // 0×0 tracking pixel
   const real = img();
   assert.equal(
@@ -52,12 +51,11 @@ const div = () => sized(document.createElement("div"));
     "a zero-size image is skipped for the one behind it",
   );
   assert.equal(findImageInStack([pixel], 10, 10), null, "a zero-size image alone → null");
-}
+});
 
-// ---- shadow hosts are re-tested against their own root ----------------------
 // `elementsFromPoint` retargets shadow content to its host, so the image inside
 // a custom element only shows up when the host's root is hit-tested in turn.
-{
+await test("shadow hosts are re-tested against their own root", () => {
   const host = div();
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
@@ -93,10 +91,9 @@ const div = () => sized(document.createElement("div"));
     "a host we can't hit-test into is skipped",
   );
   host.remove();
-}
+});
 
-// ---- findImageAtPoint drives the document -----------------------------------
-{
+await test("findImageAtPoint drives the document", () => {
   const overlay = div();
   const beneath = img("http://x/point.gif");
   const hitTester = {
@@ -108,6 +105,4 @@ const div = () => sized(document.createElement("div"));
   // Anything that can't hit-test (jsdom, an old engine) yields nothing rather
   // than throwing — the caller falls back to the click target.
   assert.equal(findImageAtPoint(40, 60, {}), null, "no elementsFromPoint → null");
-}
-
-console.log("pick.test: OK");
+});

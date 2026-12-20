@@ -7,14 +7,14 @@
 //
 // Run: `npm test`.
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import type { Engine, EngineState } from "../engine/types.ts";
 import { handleControlKey, SHORTCUTS, type BarKeys } from "./keymap.ts";
 import type { Settings } from "./settings.ts";
 
-// ---- recording fake engine ------------------------------------------------
-// Records every call so we can assert the exact mapping. `frameCount` is fixed
-// so we can check that End seeks to the last frame.
+// A recording fake engine: records every call so we can assert the exact
+// mapping. `frameCount` is fixed so we can check that End seeks to the last frame.
 const FRAME_COUNT = 3;
 // Settings changes and the help toggle are recorded into the same list, as `change(id, value)`, so
 // one assertion says both what was called and that nothing else was.
@@ -58,7 +58,7 @@ function makeEngine(settings: Settings = { loop: true, speed: 1 }) {
   return { engine, keys, calls };
 }
 
-// ---- each handled key maps to exactly one call ----------------------------
+// The handled keys, each with the one call it maps to. Later tests reuse them.
 const cases: Array<[string, string]> = [
   [" ", "toggle"],
   ["Spacebar", "toggle"], // legacy key value for Space
@@ -75,36 +75,39 @@ const cases: Array<[string, string]> = [
   ["?", "toggleHelp"], // Shift+/ on most layouts; Shift isn't a chord
 ];
 
-for (const [key, expected] of cases) {
-  const { engine, keys, calls } = makeEngine();
-  const handled = handleControlKey({ key }, engine, keys);
-  assert.equal(handled, true, `"${key}" is reported handled`);
-  assert.deepEqual(calls, [expected], `"${key}" maps to exactly ${expected}`);
-}
+await test("each handled key maps to exactly one call", () => {
+  for (const [key, expected] of cases) {
+    const { engine, keys, calls } = makeEngine();
+    const handled = handleControlKey({ key }, engine, keys);
+    assert.equal(handled, true, `"${key}" is reported handled`);
+    assert.deepEqual(calls, [expected], `"${key}" maps to exactly ${expected}`);
+  }
+});
 
-// ---- unrelated keys are not handled and touch the engine not at all -------
-for (const key of ["a", "Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "<", ">"]) {
-  const { engine, keys, calls } = makeEngine();
-  const handled = handleControlKey({ key }, engine, keys);
-  assert.equal(handled, false, `"${key}" is not handled`);
-  assert.deepEqual(calls, [], `"${key}" leaves the engine untouched`);
-}
+await test("unrelated keys are not handled and touch the engine not at all", () => {
+  for (const key of ["a", "Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "<", ">"]) {
+    const { engine, keys, calls } = makeEngine();
+    const handled = handleControlKey({ key }, engine, keys);
+    assert.equal(handled, false, `"${key}" is not handled`);
+    assert.deepEqual(calls, [], `"${key}" leaves the engine untouched`);
+  }
+});
 
-// ---- Ctrl, Cmd and Alt chords belong to the browser ------------------------
 // Cmd+[ / Alt+← go back a page, Ctrl+Space switches input method and so on: a
 // chord is never ours, whatever key it carries, and must not be preventDefaulted.
-for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
-  for (const [key] of cases) {
-    const { engine, keys, calls } = makeEngine();
-    const handled = handleControlKey({ key, [modifier]: true }, engine, keys);
-    assert.equal(handled, false, `${modifier} + "${key}" is not handled`);
-    assert.deepEqual(calls, [], `${modifier} + "${key}" leaves the engine untouched`);
+await test("Ctrl, Cmd and Alt chords belong to the browser", () => {
+  for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
+    for (const [key] of cases) {
+      const { engine, keys, calls } = makeEngine();
+      const handled = handleControlKey({ key, [modifier]: true }, engine, keys);
+      assert.equal(handled, false, `${modifier} + "${key}" is not handled`);
+      assert.deepEqual(calls, [], `${modifier} + "${key}" leaves the engine untouched`);
+    }
   }
-}
+});
 
-// ---- AltGr is how some layouts type a key, not a chord ---------------------
 // Windows reports AltGr as Ctrl+Alt; `key` is still the character typed.
-{
+await test("AltGr is how some layouts type a key, not a chord", () => {
   const { engine, keys, calls } = makeEngine();
   const altGr = (k: string) => k === "AltGraph";
   const handled = handleControlKey(
@@ -114,56 +117,53 @@ for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
   );
   assert.equal(handled, true, "an AltGr-typed key is handled");
   assert.deepEqual(calls, ["change(speed, 1.5)"]);
-}
+});
 
-// ---- Shift alone doesn't stop a shortcut ------------------------------------
-{
+await test("Shift alone doesn't stop a shortcut", () => {
   const { engine, keys, calls } = makeEngine();
   const shifted = { key: "ArrowRight", shiftKey: true };
   assert.equal(handleControlKey(shifted, engine, keys), true, "Shift+ArrowRight is handled");
   assert.deepEqual(calls, ["step(1)"], "Shift+ArrowRight still steps");
-}
+});
 
-// ---- End reads the live frame count off the engine ------------------------
 // Regression guard: End must seek to whatever the engine currently reports as
 // its last frame, not a captured constant.
-{
+await test("End reads the live frame count off the engine", () => {
   const { engine, keys, calls } = makeEngine();
   engine.state.frameCount = 1234;
   handleControlKey({ key: "End" }, engine, keys);
   assert.deepEqual(calls, ["seekToIndex(1233)"], "End uses the live frame count");
-}
+});
 
-// ---- [ and ] walk the menu's speed presets and stop at the ends ------------
 // Presets: 0.25, 0.5, 1, 1.5, 2, 4. A rate between two (not one the menu can
 // set, but the keymap shouldn't depend on that) moves to the next preset in
 // the direction pressed.
-const speedCases: Array<[number, string, number]> = [
-  [1, "]", 1.5],
-  [2, "]", 4],
-  [4, "]", 4], // already fastest: stays, but the key is still consumed
-  [1, "[", 0.5],
-  [0.5, "[", 0.25],
-  [0.25, "[", 0.25], // already slowest
-  [1.2, "]", 1.5],
-  [1.2, "[", 1],
-];
-for (const [speed, key, expected] of speedCases) {
-  const { engine, keys, calls } = makeEngine({ loop: true, speed });
-  assert.equal(handleControlKey({ key }, engine, keys), true, `"${key}" at ${speed}× is handled`);
-  assert.deepEqual(calls, [`change(speed, ${expected})`], `"${key}" at ${speed}× → ${expected}×`);
-}
+await test("[ and ] walk the menu's speed presets and stop at the ends", () => {
+  const speedCases: Array<[number, string, number]> = [
+    [1, "]", 1.5],
+    [2, "]", 4],
+    [4, "]", 4], // already fastest: stays, but the key is still consumed
+    [1, "[", 0.5],
+    [0.5, "[", 0.25],
+    [0.25, "[", 0.25], // already slowest
+    [1.2, "]", 1.5],
+    [1.2, "[", 1],
+  ];
+  for (const [speed, key, expected] of speedCases) {
+    const { engine, keys, calls } = makeEngine({ loop: true, speed });
+    assert.equal(handleControlKey({ key }, engine, keys), true, `"${key}" at ${speed}× is handled`);
+    assert.deepEqual(calls, [`change(speed, ${expected})`], `"${key}" at ${speed}× → ${expected}×`);
+  }
+});
 
-// ---- L flips the Loop setting from whatever it is -------------------------
-{
+await test("L flips the Loop setting from whatever it is", () => {
   const { engine, keys, calls } = makeEngine({ loop: false, speed: 1 });
   handleControlKey({ key: "l" }, engine, keys);
   assert.deepEqual(calls, ["change(loop, true)"], "L turns a stopped loop back on");
-}
+});
 
-// ---- every key the map handles is in the help, and the reverse -------------
 // The arrow glyphs and "Space" are how the help spells key values.
-{
+await test("every key the map handles is in the help, and the reverse", () => {
   const spelled: Record<string, string> = { "←": "ArrowLeft", "→": "ArrowRight", Space: " " };
   const listed = SHORTCUTS.flatMap((s) => s.keys).map((k) => spelled[k] ?? k);
   const handled = cases.map(([key]) => key).filter((k) => k !== "Spacebar" && k !== "l");
@@ -172,6 +172,4 @@ for (const [speed, key, expected] of speedCases) {
     handled.toSorted(),
     "the help lists exactly the handled keys",
   );
-}
-
-console.log("keymap.test: OK");
+});

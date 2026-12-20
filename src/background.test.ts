@@ -9,6 +9,7 @@
 // `browser` has to exist before the module body runs, so the fake runtime is
 // installed first and background.ts is imported dynamically below.
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { FETCH_PORT } from "./messages.ts";
 import type { FetchGifEvent } from "./messages.ts";
@@ -114,18 +115,18 @@ const flush = async (): Promise<void> => {
   await new Promise((r) => setTimeout(r, 0));
 };
 
-// ---- listeners are registered at the top level -----------------------------
 // Firefox's MV3 event page re-runs this file every time it wakes, and only
 // listeners added during that first turn are re-registered. Registering from
 // inside a callback (or after an await) would work in testing and then quietly
 // stop working once the page had been suspended once.
-assert.equal(onMessageListeners.length, 1, "one runtime.onMessage listener, registered on load");
-assert.equal(onConnectListeners.length, 1, "one runtime.onConnect listener, registered on load");
+await test("listeners are registered at the top level", () => {
+  assert.equal(onMessageListeners.length, 1, "one runtime.onMessage listener, registered on load");
+  assert.equal(onConnectListeners.length, 1, "one runtime.onConnect listener, registered on load");
+});
 const onMessage = onMessageListeners[0]!;
 const onConnect = onConnectListeners[0]!;
 
-// ---- PICK_ENDED is relayed to every frame of the sending tab ---------------
-{
+await test("PICK_ENDED is relayed to every frame of the sending tab", () => {
   const result = onMessage({ type: "PICK_ENDED" }, { tab: { id: 7 } });
   assert.deepEqual(
     sent,
@@ -135,49 +136,53 @@ const onConnect = onConnectListeners[0]!;
   // No frameId, so it reaches every frame — including the sender, for which
   // leaving pick mode is idempotent.
   assert.equal(result, undefined, "returns undefined so other listeners still see the message");
-}
+});
 
-// ---- anything else is left alone -------------------------------------------
-// Returning a value here would claim the message and starve any other listener,
-// and a truthy return would hold the reply channel open forever.
-sent.length = 0;
-for (const message of [
-  { type: "EXIT_PICK" },
-  { type: "PICK_GIF" },
-  { type: "FETCH_GIF", url: "http://example.com/a.gif" },
-  null,
-  "PICK_ENDED",
-]) {
-  assert.equal(
-    onMessage(message, { tab: { id: 7 } }),
-    undefined,
-    "non-pick messages return undefined",
-  );
-}
-assert.deepEqual(sent, [], "and broadcast nothing");
+// Each case builds on the `sent` list the one before it left behind.
+await test("only PICK_ENDED from a tab is broadcast", async (t) => {
+  // Returning a value here would claim the message and starve any other listener,
+  // and a truthy return would hold the reply channel open forever.
+  await t.test("anything else is left alone", () => {
+    sent.length = 0;
+    for (const message of [
+      { type: "EXIT_PICK" },
+      { type: "PICK_GIF" },
+      { type: "FETCH_GIF", url: "http://example.com/a.gif" },
+      null,
+      "PICK_ENDED",
+    ]) {
+      assert.equal(
+        onMessage(message, { tab: { id: 7 } }),
+        undefined,
+        "non-pick messages return undefined",
+      );
+    }
+    assert.deepEqual(sent, [], "and broadcast nothing");
+  });
 
-// ---- a sender with no tab has nothing to broadcast to ----------------------
-// PICK_ENDED from an extension page (the popup) has no tab id; sendMessage
-// would throw on `undefined`.
-onMessage({ type: "PICK_ENDED" }, {});
-assert.deepEqual(sent, [], "a tab-less sender is dropped, not passed on as undefined");
+  // PICK_ENDED from an extension page (the popup) has no tab id; sendMessage
+  // would throw on `undefined`.
+  await t.test("a sender with no tab has nothing to broadcast to", () => {
+    onMessage({ type: "PICK_ENDED" }, {});
+    assert.deepEqual(sent, [], "a tab-less sender is dropped, not passed on as undefined");
+  });
 
-// ---- a frame that went away mid-pick doesn't reject into the console -------
-sendFails = true;
-onMessage({ type: "PICK_ENDED" }, { tab: { id: 9 } });
-await flush();
-assert.deepEqual(sent, [[9, { type: "EXIT_PICK" }]], "the broadcast is still attempted");
-sendFails = false;
+  await t.test("a frame that went away mid-pick doesn't reject into the console", async () => {
+    sendFails = true;
+    onMessage({ type: "PICK_ENDED" }, { tab: { id: 9 } });
+    await flush();
+    assert.deepEqual(sent, [[9, { type: "EXIT_PICK" }]], "the broadcast is still attempted");
+    sendFails = false;
+  });
+});
 
-// ---- only the fetch port is claimed -----------------------------------------
-{
+await test("only the fetch port is claimed", () => {
   const other = new FakePort("some-other-extension-port");
   onConnect(other);
   assert.equal(other.listenerCount, 0, "a port with another name is left for its owner");
-}
+});
 
-// ---- the fetch port streams the bytes back ---------------------------------
-{
+await test("the fetch port streams the bytes back", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });
   onConnect(port);
@@ -201,12 +206,12 @@ sendFails = false;
   port.send({ type: "PICK_GIF" });
   await flush();
   assert.equal(fetched.length, 1, "a second request on the same port is ignored");
-}
+});
 
-// ---- the page's origin is passed through for the private-network guard -----
+// The page's origin is passed through for the private-network guard.
 // A public page must not use the background as a proxy into the user's own
 // network...
-{
+await test("a public page can't reach a private target", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "https://example.com/page.html" });
   onConnect(port);
@@ -218,10 +223,10 @@ sendFails = false;
     ["FETCH_ERROR"],
     "and the refusal comes back as an error",
   );
-}
+});
 // ...but a page already on a private host can reach its own network, and the
 // only thing that tells the two apart is `port.sender.url` being passed on.
-{
+await test("a private page can still reach its own network", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "http://localhost:8080/page.html" });
   onConnect(port);
@@ -233,12 +238,11 @@ sendFails = false;
     ["FETCH_CHUNK", "FETCH_DONE"],
     "and streams back normally",
   );
-}
+});
 
-// ---- disconnecting aborts the download for real ----------------------------
 // This is what the loading toast's ✕ does. Without the abort the transfer would
 // run to completion with nobody listening, holding the bytes and the socket.
-{
+await test("disconnecting aborts the download for real", async () => {
   fetched = [];
   releaseFetch = () => {};
   const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });
@@ -252,12 +256,11 @@ sendFails = false;
   await flush();
   assert.deepEqual(port.posted, [], "and nobody is told — the other end has gone");
   releaseFetch = undefined;
-}
+});
 
-// ---- a port that dies mid-transfer stops the transfer ----------------------
 // postMessage throws once the other end is gone; swallowing that and carrying on
 // would read the whole body into a void.
-{
+await test("a port that dies mid-transfer stops the transfer", async () => {
   fetched = [];
   releaseFetch = () => {};
   const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });
@@ -270,6 +273,4 @@ sendFails = false;
   await flush();
   assert.equal(signal.aborted, true, "a throwing postMessage aborts the fetch");
   releaseFetch = undefined;
-}
-
-console.log("background.test: OK");
+});

@@ -14,8 +14,22 @@
 // interleaved into nonsense; failures are repeated at the end so the last thing
 // on screen (and the last thing in a CI log) is the list of what broke.
 //
+// Each file is a series of named `node:test` cases. A plain `node file.js` with
+// its output piped prints spec output (a ✔/✖ per case and a recap of the
+// failures), keeps going after a failed case and exits non-zero, so a file
+// passes exactly when its process exits 0.
+//
+// Arguments narrow a run. One that starts with `--test-` (`--test-name-pattern`,
+// `--test-skip-pattern`, `--test-only`) is passed through to every child node,
+// which honours it without `--test`. A pattern that names a parent case runs all
+// of its subtests; one that names only a subtest runs nothing. Any other argument
+// is a file filter, a substring of the test's path, so only the matching files
+// are bundled and run.
+//
 //   node scripts/test.mjs            # quiet: expected console.debug is silenced
 //   JIFFY_TEST_VERBOSE=1 node scripts/test.mjs
+//   npm test -- Scrubber             # only files whose path contains "Scrubber"
+//   npm test -- --test-name-pattern="scrubber"   # only the cases that match
 
 import { spawn } from "node:child_process";
 import { readdirSync, rmSync } from "node:fs";
@@ -40,10 +54,20 @@ function findTests(dir) {
   return found;
 }
 
-const tests = findTests(srcDir).toSorted();
+const args = process.argv.slice(2);
+const nodeFlags = args.filter((arg) => arg.startsWith("--test-"));
+const fileFilters = args.filter((arg) => !arg.startsWith("--test-"));
+
+const tests = findTests(srcDir)
+  .filter((test) => {
+    if (fileFilters.length === 0) return true;
+    const rel = path.relative(root, test);
+    return fileFilters.some((filter) => rel.includes(filter));
+  })
+  .toSorted();
 if (tests.length === 0) {
   console.log("[jiffy] no test files found");
-  process.exit(0);
+  process.exit(fileFilters.length > 0 ? 1 : 0);
 }
 
 rmSync(outdir, { recursive: true, force: true });
@@ -69,7 +93,7 @@ await esbuild.build({
 /** Run one bundled test, capturing its output instead of inheriting the tty. */
 function runTest(test) {
   const rel = path.relative(srcDir, test).replace(/\.tsx?$/, ".js");
-  const child = spawn(process.execPath, [path.join(outdir, rel)], {
+  const child = spawn(process.execPath, [...nodeFlags, path.join(outdir, rel)], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   const chunks = [];
@@ -106,7 +130,7 @@ for (const test of tests) {
   process.stdout.write(`${ok ? "ok  " : "FAIL"}  ${rel}\n`);
   // A pass has already said so on that line; its own chatter is only interesting
   // when something is being debugged.
-  if (!ok || process.env["JIFFY_TEST_VERBOSE"]) {
+  if (output && (!ok || process.env["JIFFY_TEST_VERBOSE"])) {
     process.stdout.write(output.replace(/^/gm, "      "));
   }
 }

@@ -4,6 +4,7 @@
 // render/act, plain node:assert.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { render } from "preact";
 import { act } from "preact/test-utils";
@@ -41,50 +42,59 @@ const renderMenu = async (): Promise<void> => {
   });
 };
 
-await renderMenu();
-
 const rows = () => Array.from(container.querySelectorAll<HTMLElement>("button.menu-row"));
 const text = () => container.textContent ?? "";
-
-// Main panel: one row showing label + current value, marked as a menuitem.
-assert.equal(rows().length, 1, "one main-menu row");
-assert.equal(
-  container.querySelector('[role="menu"]')?.getAttribute("aria-label"),
-  "Settings",
-  "main panel is a labelled menu",
-);
-assert.match(text(), /Speed/, "row shows the entry label");
-assert.match(text(), /Normal/, "row shows the current value");
-assert.equal(rows()[0]!.getAttribute("role"), "menuitem", "main row is menuitem");
-
-// Open the sub-panel.
-await act(() => rows()[0]!.click());
 const radios = () => Array.from(container.querySelectorAll('[role="menuitemradio"]'));
-assert.equal(radios().length, 3, "sub-panel lists the three options");
-const checked = radios().filter((r) => r.getAttribute("aria-checked") === "true");
-assert.equal(checked.length, 1, "exactly one option is checked");
-assert.match(checked[0]!.textContent ?? "", /Normal/, "Normal is checked");
 
-// Select a new option → onChange fires; the panel returns to the main list.
-const twoX = radios().find((r) => (r.textContent ?? "").includes("2×"))!;
-await act(() => (twoX as HTMLElement).click());
-assert.deepEqual(changes.at(-1), ["speed", 2], "onChange got the new value");
+// Each case builds on the panel and value the one before it left behind.
+await test("an options entry opens a sub-panel and sets its value", async (t) => {
+  await t.test("the main panel shows one row with the label and current value", async () => {
+    await renderMenu();
 
-// Re-render with the parent-owned value, as <Controls> would.
-await renderMenu();
-assert.equal(rows().length, 1, "returned to the main panel after choosing");
-assert.match(text(), /2×/, "main row reflects the new value");
+    // Main panel: one row showing label + current value, marked as a menuitem.
+    assert.equal(rows().length, 1, "one main-menu row");
+    assert.equal(
+      container.querySelector('[role="menu"]')?.getAttribute("aria-label"),
+      "Settings",
+      "main panel is a labelled menu",
+    );
+    assert.match(text(), /Speed/, "row shows the entry label");
+    assert.match(text(), /Normal/, "row shows the current value");
+    assert.equal(rows()[0]!.getAttribute("role"), "menuitem", "main row is menuitem");
+  });
 
-// Back header returns to main without making a change.
-await act(() => rows()[0]!.click());
-const back = container.querySelector("button.menu-back") as HTMLElement;
-assert.ok(back, "sub-panel has a back button");
-const before = changes.length;
-await act(() => back.click());
-assert.equal(rows().length, 1, "back returns to the main panel");
-assert.equal(changes.length, before, "back makes no changes");
+  await t.test("the sub-panel lists the options with the current one checked", async () => {
+    // Open the sub-panel.
+    await act(() => rows()[0]!.click());
+    assert.equal(radios().length, 3, "sub-panel lists the three options");
+    const checked = radios().filter((r) => r.getAttribute("aria-checked") === "true");
+    assert.equal(checked.length, 1, "exactly one option is checked");
+    assert.match(checked[0]!.textContent ?? "", /Normal/, "Normal is checked");
+  });
 
-// ---- toggle entries flip in place (no sub-panel) -------------------------
+  await t.test("choosing an option reports it and returns to the main panel", async () => {
+    // Select a new option → onChange fires; the panel returns to the main list.
+    const twoX = radios().find((r) => (r.textContent ?? "").includes("2×"))!;
+    await act(() => (twoX as HTMLElement).click());
+    assert.deepEqual(changes.at(-1), ["speed", 2], "onChange got the new value");
+
+    // Re-render with the parent-owned value, as <Controls> would.
+    await renderMenu();
+    assert.equal(rows().length, 1, "returned to the main panel after choosing");
+    assert.match(text(), /2×/, "main row reflects the new value");
+  });
+
+  await t.test("the back header returns to main without making a change", async () => {
+    await act(() => rows()[0]!.click());
+    const back = container.querySelector("button.menu-back") as HTMLElement;
+    assert.ok(back, "sub-panel has a back button");
+    const before = changes.length;
+    await act(() => back.click());
+    assert.equal(rows().length, 1, "back returns to the main panel");
+    assert.equal(changes.length, before, "back makes no changes");
+  });
+});
+
 const toggleConfig: SettingsEntry[] = [
   { id: "loop", label: "Loop", kind: "toggle", default: true },
 ];
@@ -106,19 +116,19 @@ const renderToggle = async (): Promise<void> => {
   });
 };
 
-await renderToggle();
 const toggleRow = () => container.querySelector('[role="menuitemcheckbox"]') as HTMLElement;
-assert.ok(toggleRow(), "toggle renders as a menuitemcheckbox (no sub-panel)");
-assert.equal(toggleRow().getAttribute("aria-checked"), "true", "starts checked");
 
-await act(() => toggleRow().click());
-assert.deepEqual(toggleChanges.at(-1), ["loop", false], "click flips to false");
-await renderToggle();
-assert.equal(toggleRow().getAttribute("aria-checked"), "false", "now unchecked");
+await test("toggle entries flip in place (no sub-panel)", async () => {
+  await renderToggle();
+  assert.ok(toggleRow(), "toggle renders as a menuitemcheckbox (no sub-panel)");
+  assert.equal(toggleRow().getAttribute("aria-checked"), "true", "starts checked");
 
-// ---- action rows ---------------------------------------------------------
-// Actions are one-shot rows below the settings, separated by a rule so the two
-// kinds of row don't read as one list.
+  await act(() => toggleRow().click());
+  assert.deepEqual(toggleChanges.at(-1), ["loop", false], "click flips to false");
+  await renderToggle();
+  assert.equal(toggleRow().getAttribute("aria-checked"), "false", "now unchecked");
+});
+
 const ran: string[] = [];
 const renderWithActions = async (entries: SettingsEntry[]): Promise<void> => {
   await act(() => {
@@ -137,29 +147,40 @@ const renderWithActions = async (entries: SettingsEntry[]): Promise<void> => {
   });
 };
 
-await renderWithActions(toggleConfig);
 const actionRow = (label: string) =>
   rows().find((r) => (r.textContent ?? "").includes(label)) as HTMLElement;
-assert.equal(rows().length, 3, "the toggle plus the two actions");
-assert.ok(container.querySelector('[role="separator"]'), "a rule divides settings from actions");
-assert.equal(actionRow("Copy frame").getAttribute("role"), "menuitem", "actions are menuitems");
-assert.equal(
-  actionRow("Copy frame").getAttribute("aria-checked"),
-  null,
-  "an action holds no value, so it is not checkable",
-);
 
-await act(() => actionRow("Save frame…").click());
-assert.deepEqual(ran, ["save"], "picking a row runs that action");
+// Actions are one-shot rows below the settings, separated by a rule so the two
+// kinds of row don't read as one list.
+await test("action rows sit below a rule and run when picked", async () => {
+  await renderWithActions(toggleConfig);
+  assert.equal(rows().length, 3, "the toggle plus the two actions");
+  assert.ok(container.querySelector('[role="separator"]'), "a rule divides settings from actions");
+  assert.equal(actionRow("Copy frame").getAttribute("role"), "menuitem", "actions are menuitems");
+  assert.equal(
+    actionRow("Copy frame").getAttribute("aria-checked"),
+    null,
+    "an action holds no value, so it is not checkable",
+  );
 
-// Actions alone still make a menu — the "No settings" placeholder is for a
-// genuinely empty one, and no rule is drawn with nothing above it.
-await renderWithActions([]);
-assert.equal(rows().length, 2, "just the actions");
-assert.equal(container.querySelector(".menu-empty"), null, "not treated as empty");
-assert.equal(container.querySelector('[role="separator"]'), null, "no rule with nothing above it");
+  await act(() => actionRow("Save frame…").click());
+  assert.deepEqual(ran, ["save"], "picking a row runs that action");
+});
 
-// ---- menu keyboard semantics --------------------------------------------
+// The "No settings" placeholder is for a genuinely empty menu, and no rule is
+// drawn with nothing above it.
+await test("actions alone still make a menu", async () => {
+  await renderWithActions([]);
+  assert.equal(rows().length, 2, "just the actions");
+  assert.equal(container.querySelector(".menu-empty"), null, "not treated as empty");
+  assert.equal(
+    container.querySelector('[role="separator"]'),
+    null,
+    "no rule with nothing above it",
+  );
+});
+
+// Menu keyboard semantics:
 // `role="menu"` promises Up/Down/Home/End between rows and Right/Left in and out
 // of a sub-panel, plus roving tabindex so Tab leaves rather than walks the menu.
 // A fresh container, because the menu focuses its first row on MOUNT — which is
@@ -213,53 +234,63 @@ const key = async (name: string) => {
   return event;
 };
 
-await renderNav();
-// Opening the menu is this component mounting, so it focuses its own first row —
-// <Controls> no longer has to reach in and do it.
-assert.equal(navRows().length, 3, "two settings plus one action");
-assert.match(focusedText(), /Loop/, "focus starts on the first row");
-assert.deepEqual(tabStops(), [focused()], "the focused row is the only tab stop");
+// Each case builds on where the one before it left focus.
+await test("the menu follows menu keyboard semantics", async (t) => {
+  await t.test("focus starts on the first row, the only tab stop", async () => {
+    await renderNav();
+    // Opening the menu is this component mounting, so it focuses its own first row —
+    // <Controls> no longer has to reach in and do it.
+    assert.equal(navRows().length, 3, "two settings plus one action");
+    assert.match(focusedText(), /Loop/, "focus starts on the first row");
+    assert.deepEqual(tabStops(), [focused()], "the focused row is the only tab stop");
+  });
 
-const down = await key("ArrowDown");
-assert.match(focusedText(), /Speed/, "ArrowDown moves to the next row");
-assert.equal(down.defaultPrevented, true, "and is consumed, so the page can't scroll");
+  await t.test("arrow keys, Home and End move between rows", async () => {
+    const down = await key("ArrowDown");
+    assert.match(focusedText(), /Speed/, "ArrowDown moves to the next row");
+    assert.equal(down.defaultPrevented, true, "and is consumed, so the page can't scroll");
 
-await key("ArrowDown");
-assert.match(focusedText(), /Copy frame/, "ArrowDown reaches the action rows");
-await key("ArrowDown");
-assert.match(focusedText(), /Loop/, "ArrowDown wraps at the end");
-await key("ArrowUp");
-assert.match(focusedText(), /Copy frame/, "ArrowUp wraps at the start");
-await key("Home");
-assert.match(focusedText(), /Loop/, "Home goes to the first row");
-await key("End");
-assert.match(focusedText(), /Copy frame/, "End goes to the last row");
-assert.deepEqual(tabStops(), [focused()], "still exactly one tab stop after moving");
+    await key("ArrowDown");
+    assert.match(focusedText(), /Copy frame/, "ArrowDown reaches the action rows");
+    await key("ArrowDown");
+    assert.match(focusedText(), /Loop/, "ArrowDown wraps at the end");
+    await key("ArrowUp");
+    assert.match(focusedText(), /Copy frame/, "ArrowUp wraps at the start");
+    await key("Home");
+    assert.match(focusedText(), /Loop/, "Home goes to the first row");
+    await key("End");
+    assert.match(focusedText(), /Copy frame/, "End goes to the last row");
+    assert.deepEqual(tabStops(), [focused()], "still exactly one tab stop after moving");
+  });
 
-// Right enters the sub-panel of the row that owns one and lands on the current
-// choice; Left comes back out, onto the row it was opened from.
-await key("Home");
-await key("ArrowDown"); // Speed
-const right = await key("ArrowRight");
-assert.equal(right.defaultPrevented, true, "ArrowRight is consumed");
-assert.equal(navBox.querySelectorAll('[role="menuitemradio"]').length, 3, "sub-panel opened");
-assert.match(focusedText(), /Normal/, "focus lands on the current choice");
-await key("ArrowLeft");
-assert.equal(navBox.querySelector('[role="menuitemradio"]'), null, "ArrowLeft returns to main");
-assert.match(focusedText(), /Speed/, "…onto the row the sub-panel was opened from");
+  // Right enters the sub-panel of the row that owns one and lands on the current
+  // choice; Left comes back out, onto the row it was opened from.
+  await t.test("ArrowRight enters a sub-panel and ArrowLeft leaves it", async () => {
+    await key("Home");
+    await key("ArrowDown"); // Speed
+    const right = await key("ArrowRight");
+    assert.equal(right.defaultPrevented, true, "ArrowRight is consumed");
+    assert.equal(navBox.querySelectorAll('[role="menuitemradio"]').length, 3, "sub-panel opened");
+    assert.match(focusedText(), /Normal/, "focus lands on the current choice");
+    await key("ArrowLeft");
+    assert.equal(navBox.querySelector('[role="menuitemradio"]'), null, "ArrowLeft returns to main");
+    assert.match(focusedText(), /Speed/, "…onto the row the sub-panel was opened from");
+  });
 
-// A row with no sub-panel has nothing to enter, so the key is left alone.
-await key("Home"); // Loop
-const noPanel = await key("ArrowRight");
-assert.equal(
-  navBox.querySelector('[role="menuitemradio"]'),
-  null,
-  "ArrowRight on a toggle opens nothing",
-);
-assert.equal(noPanel.defaultPrevented, false, "and is not consumed");
+  // A row with no sub-panel has nothing to enter, so the key is left alone.
+  await t.test("ArrowRight on a row with no sub-panel is left alone", async () => {
+    await key("Home"); // Loop
+    const noPanel = await key("ArrowRight");
+    assert.equal(
+      navBox.querySelector('[role="menuitemradio"]'),
+      null,
+      "ArrowRight on a toggle opens nothing",
+    );
+    assert.equal(noPanel.defaultPrevented, false, "and is not consumed");
+  });
+});
 
 render(null, navBox);
 navBox.remove();
 
 render(null, container);
-console.log("SettingsMenu.test: OK");

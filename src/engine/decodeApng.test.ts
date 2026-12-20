@@ -11,6 +11,7 @@
 // correctness requires a real browser and is verified manually.
 
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 
@@ -88,30 +89,30 @@ const IDAT_1 = [
   0x00, // CRC (fake)
 ];
 
-// ---- isAnimatedPng --------------------------------------------------------
+await test("isAnimatedPng reads the signature and acTL", () => {
+  // Too short
+  assert.equal(isAnimatedPng(new ArrayBuffer(0)), false, "empty buffer");
+  assert.equal(isAnimatedPng(new Uint8Array([0x89]).buffer), false, "too short");
 
-// Too short
-assert.equal(isAnimatedPng(new ArrayBuffer(0)), false, "empty buffer");
-assert.equal(isAnimatedPng(new Uint8Array([0x89]).buffer), false, "too short");
+  // Non-PNG signature
+  assert.equal(isAnimatedPng(new Uint8Array(16).buffer), false, "non-PNG");
+  const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0]);
+  assert.equal(isAnimatedPng(gifBytes.buffer), false, "GIF mistaken for PNG");
 
-// Non-PNG signature
-assert.equal(isAnimatedPng(new Uint8Array(16).buffer), false, "non-PNG");
-const gifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0]);
-assert.equal(isAnimatedPng(gifBytes.buffer), false, "GIF mistaken for PNG");
+  // Static PNG: has IDAT before acTL → false
+  const staticPng = new Uint8Array([...PNG_SIG, ...IHDR_1x1, ...IDAT_1]);
+  assert.equal(isAnimatedPng(staticPng.buffer), false, "static PNG (IDAT before acTL)");
 
-// Static PNG: has IDAT before acTL → false
-const staticPng = new Uint8Array([...PNG_SIG, ...IHDR_1x1, ...IDAT_1]);
-assert.equal(isAnimatedPng(staticPng.buffer), false, "static PNG (IDAT before acTL)");
+  // APNG with num_frames=1 → false (single frame, nothing to control)
+  const apng1 = new Uint8Array([...PNG_SIG, ...IHDR_1x1, ...actl(1)]);
+  assert.equal(isAnimatedPng(apng1.buffer), false, "APNG num_frames=1");
 
-// APNG with num_frames=1 → false (single frame, nothing to control)
-const apng1 = new Uint8Array([...PNG_SIG, ...IHDR_1x1, ...actl(1)]);
-assert.equal(isAnimatedPng(apng1.buffer), false, "APNG num_frames=1");
+  // APNG with num_frames=2 → true
+  const apng2 = new Uint8Array([...PNG_SIG, ...IHDR_1x1, ...actl(2)]);
+  assert.equal(isAnimatedPng(apng2.buffer), true, "APNG num_frames=2");
+});
 
-// APNG with num_frames=2 → true
-const apng2 = new Uint8Array([...PNG_SIG, ...IHDR_1x1, ...actl(2)]);
-assert.equal(isAnimatedPng(apng2.buffer), true, "APNG num_frames=2");
-
-// ---- decodeApng bookkeeping -----------------------------------------------
+// ---- the decodeApng fixture -----------------------------------------------
 // Hand-built 2-frame APNG: 2×2 RGBA canvas, first fcTL before IDAT. The frames
 // are 1×1 at the origin, so three of the four canvas pixels are never painted —
 // which is what makes the "bKGD never reaches the canvas" check below bite.
@@ -162,34 +163,69 @@ const APNG = new Uint8Array([
   0x00, 0x00, 0x00, 0x00,
 ]);
 
-const { frames, source, duration, repeat } = await decodeApng(
-  APNG.buffer.slice(APNG.byteOffset, APNG.byteOffset + APNG.byteLength),
-);
+// The cases share one decode, and the last one closes its source.
+await test("decodeApng with a hand-built 2-frame APNG", async (t) => {
+  const { frames, source, duration, repeat } = await decodeApng(
+    APNG.buffer.slice(APNG.byteOffset, APNG.byteOffset + APNG.byteLength),
+  );
 
-assert.equal(frames.length, 2, "frame count");
-assert.equal(source.frameCount, 2, "frame source frame count");
-assert.equal(source.width, 2, "frame source width from IHDR");
-assert.equal(source.height, 2, "frame source height from IHDR");
+  await t.test("the bookkeeping counts and times both frames", async () => {
+    assert.equal(frames.length, 2, "frame count");
+    assert.equal(source.frameCount, 2, "frame source frame count");
+    assert.equal(source.width, 2, "frame source width from IHDR");
+    assert.equal(source.height, 2, "frame source height from IHDR");
 
-// acTL num_plays is 0 (infinite) → repeats forever.
-assert.equal(repeat, Infinity, "num_plays 0 (infinite) → repeats forever");
+    // acTL num_plays is 0 (infinite) → repeats forever.
+    assert.equal(repeat, Infinity, "num_plays 0 (infinite) → repeats forever");
 
-assert.equal(frames[0]!.delay, 50, "frame 0 delay (5/100 s → 50ms)");
-assert.equal(frames[1]!.delay, 100, "frame 1 delay (10/100 s → 100ms)");
+    assert.equal(frames[0]!.delay, 50, "frame 0 delay (5/100 s → 50ms)");
+    assert.equal(frames[1]!.delay, 100, "frame 1 delay (10/100 s → 100ms)");
 
-// End-of-frame cumulative convention: monotonically increasing.
-assert.equal(frames[0]!.time, 50, "frame 0 cumulative time");
-assert.equal(frames[1]!.time, 150, "frame 1 cumulative time");
-assert.ok(frames[1]!.time > frames[0]!.time, "time array is monotonic");
+    // End-of-frame cumulative convention: monotonically increasing.
+    assert.equal(frames[0]!.time, 50, "frame 0 cumulative time");
+    assert.equal(frames[1]!.time, 150, "frame 1 cumulative time");
+    assert.ok(frames[1]!.time > frames[0]!.time, "time array is monotonic");
 
-assert.equal(duration, 150, "total duration");
+    assert.equal(duration, 150, "total duration");
 
-// Frame 0 is always a keyframe, so it comes back without recompositing; frame 1
-// is replayed from it on demand.
-assert.ok(!(source.withBitmap(0, () => true) instanceof Promise), "frame 0 is a resident keyframe");
-assert.ok(await source.withBitmap(1, () => true), "frame 1 is recomposited on demand");
+    // Frame 0 is always a keyframe, so it comes back without recompositing; frame 1
+    // is replayed from it on demand.
+    assert.ok(
+      !(source.withBitmap(0, () => true) instanceof Promise),
+      "frame 0 is a resident keyframe",
+    );
+    assert.ok(await source.withBitmap(1, () => true), "frame 1 is recomposited on demand");
+  });
 
-// ---- fcTL delays that need the browser's rules -----------------------------
+  // PNG defines bKGD as a suggestion for viewers with no background of their own;
+  // browsers have one and let the page show through instead. The shimmed frame
+  // blobs decode to nothing, so the canvas must stay transparent black.
+  await t.test("the bKGD colour is ignored", async () => {
+    for (const index of [0, 1]) {
+      const bitmap = await copyFrame(source, index);
+      for (let y = 0; y < 2; y++) {
+        for (let x = 0; x < 2; x++) {
+          assert.deepEqual(
+            pixelAt(bitmap, x, y),
+            [0, 0, 0, 0],
+            `frame ${index} pixel (${x},${y}) is transparent, not the bKGD colour`,
+          );
+        }
+      }
+    }
+  });
+
+  await t.test("a closed source hands out nothing", async () => {
+    source.close();
+    await assert.rejects(
+      async () => source.withBitmap(1, () => {}),
+      /closed/,
+      "a closed source hands out nothing",
+    );
+  });
+});
+
+// fcTL delays that need the browser's rules.
 // Two things only APNG spells this way: delay_den = 0 means 1/100 s (not a
 // division by zero), and delay_num = 0 means "as fast as possible", which every
 // browser shows for 100 ms like any other sub-10 ms delay.
@@ -208,7 +244,7 @@ const withDelay = (num: number, den: number): ArrayBuffer => {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 };
 
-{
+await test("fcTL delays follow the browser's rules", async () => {
   const hundredth = await decodeApng(withDelay(1, 0));
   assert.deepEqual(
     hundredth.frames.map((f) => f.delay),
@@ -230,38 +266,13 @@ const withDelay = (num: number, den: number): ArrayBuffer => {
   );
   assert.equal(asFastAsPossible.duration, 200, "duration is positive and finite");
   asFastAsPossible.source.close();
-}
+});
 
-// ---- the bKGD colour is ignored -------------------------------------------
-// PNG defines bKGD as a suggestion for viewers with no background of their own;
-// browsers have one and let the page show through instead. The shimmed frame
-// blobs decode to nothing, so the canvas must stay transparent black.
-for (const index of [0, 1]) {
-  const bitmap = await copyFrame(source, index);
-  for (let y = 0; y < 2; y++) {
-    for (let x = 0; x < 2; x++) {
-      assert.deepEqual(
-        pixelAt(bitmap, x, y),
-        [0, 0, 0, 0],
-        `frame ${index} pixel (${x},${y}) is transparent, not the bKGD colour`,
-      );
-    }
-  }
-}
-
-source.close();
-await assert.rejects(
-  async () => source.withBitmap(1, () => {}),
-  /closed/,
-  "a closed source hands out nothing",
-);
-
-// ---- colour-management chunks travel into every frame ---------------------
 // Each frame blob is a PNG in its own right, so the chunks that say how its
 // pixels decode — gamma, chromaticities, ICC profile, rendering intent — have to
 // be repeated in it. Dropping them is what made a tagged APNG render in slightly
 // different colours under Jiffy than as the page's own <img>.
-{
+await test("colour-management chunks travel into every frame", async () => {
   // Whole chunks, as they'd sit in the file (the CRCs are never checked here).
   const chunk = (type: string, data: number[]) => [
     (data.length >> 24) & 0xff,
@@ -316,12 +327,11 @@ await assert.rejects(
     // bKGD says nothing about how the pixels decode, so it stays behind.
     assert.equal(at("bKGD"), -1, `frame ${index} drops bKGD`);
   }
-}
+});
 
-// ---- truncated and malformed files keep the frames they have --------------
 // Browsers play whatever frames a cut-off or slightly broken APNG still holds,
 // so the decoder has to as well, rather than throwing over the damaged tail.
-{
+await test("truncated and malformed files keep the frames they have", async () => {
   const toBuffer = (bytes: Uint8Array): ArrayBuffer =>
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
@@ -381,19 +391,18 @@ await assert.rejects(
   const empty = await decodeApng(toBuffer(emptyFrame));
   assert.equal(empty.frames.length, 2, "an fcTL with no frame data adds no frame");
   empty.source.close();
-}
+});
 
-// ---- a pre-aborted signal cancels the decode -----------------------------
-const abortedApng = new AbortController();
-abortedApng.abort();
-await assert.rejects(
-  () =>
-    decodeApng(
-      APNG.buffer.slice(APNG.byteOffset, APNG.byteOffset + APNG.byteLength),
-      abortedApng.signal,
-    ),
-  (err: unknown) => err instanceof DOMException && err.name === "AbortError",
-  "an aborted signal rejects the APNG decode with AbortError",
-);
-
-console.log("decodeApng.test: OK — %d frames, duration %dms", frames.length, duration);
+await test("a pre-aborted signal cancels the decode", async () => {
+  const abortedApng = new AbortController();
+  abortedApng.abort();
+  await assert.rejects(
+    () =>
+      decodeApng(
+        APNG.buffer.slice(APNG.byteOffset, APNG.byteOffset + APNG.byteLength),
+        abortedApng.signal,
+      ),
+    (err: unknown) => err instanceof DOMException && err.name === "AbortError",
+    "an aborted signal rejects the APNG decode with AbortError",
+  );
+});

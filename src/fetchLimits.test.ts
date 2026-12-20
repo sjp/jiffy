@@ -4,6 +4,7 @@
 // or open a hole (too loose).
 
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import {
   assertImageContentType,
@@ -14,137 +15,152 @@ import {
   readCappedChunks,
 } from "./fetchLimits.ts";
 
-// ---- isPrivateHost: what counts as "only this network can reach it" ------
-for (const host of [
-  "localhost",
-  "app.localhost",
-  "nas.local",
-  "intranet", // single label — can't be a public DNS name
-  "0.0.0.0",
-  "10.0.0.1",
-  "127.0.0.1",
-  "100.64.0.1", // CGNAT
-  "100.127.255.254",
-  "169.254.169.254", // link-local, incl. the cloud metadata endpoint
-  "172.16.0.1",
-  "172.31.255.255",
-  "192.168.1.1",
-  "[::]",
-  "[::1]",
-  "[fc00::1]",
-  "[fd12:3456::1]",
-  "[fe80::1]",
-  "[::ffff:10.0.0.1]", // IPv4-mapped, dotted
-  "[::ffff:a00:1]", // …and the hex form URL.hostname actually gives
-  "[::ffff:c0a8:101]", // ::ffff:192.168.1.1
-  "[::ffff:7f00:1]", // ::ffff:127.0.0.1
-  "[0:0:0:0:0:ffff:a00:1]", // uncompressed
-  "[::a00:1]", // IPv4-compatible ::10.0.0.1
-  "[64:ff9b::a00:1]", // NAT64 of 10.0.0.1
-  "[64:ff9b::c0a8:101]", // NAT64 of 192.168.1.1
-  "[ff02::1]", // multicast
-  "[not-an-address]", // unparseable — refused rather than guessed at
-  "localhost.", // a trailing dot names the same host
-  "LOCALHOST.",
-  "intranet.",
-  "app.localhost.",
-  "nas.local.",
-  "localhost..",
-  "198.18.0.1", // benchmarking
-  "198.19.255.255",
-  "224.0.0.1", // multicast
-  "239.255.255.250",
-  "240.0.0.1", // reserved
-  "255.255.255.255", // broadcast
-  "", // a file: page has no host
-  ".", // just the trailing dot of nothing
-]) {
-  assert.equal(isPrivateHost(host), true, `${host || "<empty>"} is private`);
-}
+await test("isPrivateHost counts what only this network can reach as private", () => {
+  for (const host of [
+    "localhost",
+    "app.localhost",
+    "nas.local",
+    "intranet", // single label — can't be a public DNS name
+    "0.0.0.0",
+    "10.0.0.1",
+    "127.0.0.1",
+    "100.64.0.1", // CGNAT
+    "100.127.255.254",
+    "169.254.169.254", // link-local, incl. the cloud metadata endpoint
+    "172.16.0.1",
+    "172.31.255.255",
+    "192.168.1.1",
+    "[::]",
+    "[::1]",
+    "[fc00::1]",
+    "[fd12:3456::1]",
+    "[fe80::1]",
+    "[::ffff:10.0.0.1]", // IPv4-mapped, dotted
+    "[::ffff:a00:1]", // …and the hex form URL.hostname actually gives
+    "[::ffff:c0a8:101]", // ::ffff:192.168.1.1
+    "[::ffff:7f00:1]", // ::ffff:127.0.0.1
+    "[0:0:0:0:0:ffff:a00:1]", // uncompressed
+    "[::a00:1]", // IPv4-compatible ::10.0.0.1
+    "[64:ff9b::a00:1]", // NAT64 of 10.0.0.1
+    "[64:ff9b::c0a8:101]", // NAT64 of 192.168.1.1
+    "[ff02::1]", // multicast
+    "[not-an-address]", // unparseable — refused rather than guessed at
+    "localhost.", // a trailing dot names the same host
+    "LOCALHOST.",
+    "intranet.",
+    "app.localhost.",
+    "nas.local.",
+    "localhost..",
+    "198.18.0.1", // benchmarking
+    "198.19.255.255",
+    "224.0.0.1", // multicast
+    "239.255.255.250",
+    "240.0.0.1", // reserved
+    "255.255.255.255", // broadcast
+    "", // a file: page has no host
+    ".", // just the trailing dot of nothing
+  ]) {
+    assert.equal(isPrivateHost(host), true, `${host || "<empty>"} is private`);
+  }
+});
 
 // The near misses either side of each range must stay public, or ordinary
 // images stop loading.
-for (const host of [
-  "example.com",
-  "cdn.example.co.uk",
-  "localhost.example.com", // not a suffix match
-  "notlocal", // has no dot, but see above — deliberately private
-  "1.1.1.1",
-  "9.255.255.255",
-  "11.0.0.1",
-  "100.63.255.255",
-  "100.128.0.1",
-  "126.255.255.255",
-  "128.0.0.1",
-  "169.253.0.1",
-  "172.15.255.255",
-  "172.32.0.1",
-  "192.167.0.1",
-  "192.169.0.1",
-  "[2001:db8::1]",
-  "[fe00::1]",
-  "[fec0::1]",
-  "[::ffff:808:808]", // ::ffff:8.8.8.8 — mapped, but public
-  "[64:ff9b::808:808]", // NAT64 of 8.8.8.8
-  "[64:ff9c::a00:1]", // not the NAT64 prefix
-  "[2001:db8::a00:1]", // a v4-looking tail outside any embedding prefix
-  "[feff::1]", // just below multicast
-  "example.com.", // trailing dot on a public name
-  "198.17.255.255",
-  "198.20.0.1",
-  "223.255.255.255",
-]) {
-  assert.equal(isPrivateHost(host), host === "notlocal", `${host} is public`);
-}
+await test("the near misses either side of each private range stay public", () => {
+  for (const host of [
+    "example.com",
+    "cdn.example.co.uk",
+    "localhost.example.com", // not a suffix match
+    "notlocal", // has no dot, but see above — deliberately private
+    "1.1.1.1",
+    "9.255.255.255",
+    "11.0.0.1",
+    "100.63.255.255",
+    "100.128.0.1",
+    "126.255.255.255",
+    "128.0.0.1",
+    "169.253.0.1",
+    "172.15.255.255",
+    "172.32.0.1",
+    "192.167.0.1",
+    "192.169.0.1",
+    "[2001:db8::1]",
+    "[fe00::1]",
+    "[fec0::1]",
+    "[::ffff:808:808]", // ::ffff:8.8.8.8 — mapped, but public
+    "[64:ff9b::808:808]", // NAT64 of 8.8.8.8
+    "[64:ff9c::a00:1]", // not the NAT64 prefix
+    "[2001:db8::a00:1]", // a v4-looking tail outside any embedding prefix
+    "[feff::1]", // just below multicast
+    "example.com.", // trailing dot on a public name
+    "198.17.255.255",
+    "198.20.0.1",
+    "223.255.255.255",
+  ]) {
+    assert.equal(isPrivateHost(host), host === "notlocal", `${host} is public`);
+  }
+});
 
-// ---- assertReachableFromPage --------------------------------------------
 const reach = (url: string, pageUrl?: string) => () =>
   assertReachableFromPage(new URL(url), pageUrl);
 
-assert.throws(reach("http://10.0.0.1/a.gif", "https://example.com/"), /Refusing to fetch/);
-assert.throws(reach("http://10.0.0.1/a.gif"), /Refusing to fetch/, "no sender = treat as public");
-assert.throws(reach("http://10.0.0.1/a.gif", "not a url"), /Refusing to fetch/);
-assert.doesNotThrow(
-  reach("http://10.0.0.1/a.gif", "http://10.0.0.2/"),
-  "private page, private target",
-);
-assert.doesNotThrow(reach("http://10.0.0.1/a.gif", "file:///home/me/x.html"), "local file page");
-assert.doesNotThrow(reach("https://cdn.example.com/a.gif", "https://example.com/"));
+await test("assertReachableFromPage refuses a private target unless the page is local too", () => {
+  assert.throws(reach("http://10.0.0.1/a.gif", "https://example.com/"), /Refusing to fetch/);
+  assert.throws(reach("http://10.0.0.1/a.gif"), /Refusing to fetch/, "no sender = treat as public");
+  assert.throws(reach("http://10.0.0.1/a.gif", "not a url"), /Refusing to fetch/);
+  assert.doesNotThrow(
+    reach("http://10.0.0.1/a.gif", "http://10.0.0.2/"),
+    "private page, private target",
+  );
+  assert.doesNotThrow(reach("http://10.0.0.1/a.gif", "file:///home/me/x.html"), "local file page");
+  assert.doesNotThrow(reach("https://cdn.example.com/a.gif", "https://example.com/"));
+});
+
 // The forms the URL parser rewrites must still be caught after parsing.
-for (const url of [
-  "http://[::ffff:10.0.0.1]/a.gif",
-  "http://localhost./a.gif",
-  "http://intranet./a.gif",
-  "http://[64:ff9b::192.168.1.1]/a.gif",
-  "http://198.18.0.1/a.gif",
-  "http://224.0.0.1/a.gif",
-]) {
-  assert.throws(reach(url, "https://example.com/"), /Refusing to fetch/, `${url} refused`);
-}
-assert.doesNotThrow(reach("https://example.com./a.gif", "https://example.com/"));
-// data: has no host to judge and carries its bytes inline.
-assert.doesNotThrow(reach("data:image/gif;base64,AAAA", "https://example.com/"));
+await test("the forms the URL parser rewrites are still refused after parsing", () => {
+  for (const url of [
+    "http://[::ffff:10.0.0.1]/a.gif",
+    "http://localhost./a.gif",
+    "http://intranet./a.gif",
+    "http://[64:ff9b::192.168.1.1]/a.gif",
+    "http://198.18.0.1/a.gif",
+    "http://224.0.0.1/a.gif",
+  ]) {
+    assert.throws(reach(url, "https://example.com/"), /Refusing to fetch/, `${url} refused`);
+  }
+});
 
-// ---- assertImageContentType ---------------------------------------------
-const withType = (value: string | null) =>
-  ({ headers: { get: () => value } }) as unknown as Response;
+await test("a public name with a trailing dot and a data: URL are reachable", () => {
+  assert.doesNotThrow(reach("https://example.com./a.gif", "https://example.com/"));
+  // data: has no host to judge and carries its bytes inline.
+  assert.doesNotThrow(reach("data:image/gif;base64,AAAA", "https://example.com/"));
+});
 
-for (const value of [
-  null, // no header at all
-  "",
-  "image/gif",
-  "image/webp; charset=binary",
-  "  IMAGE/PNG  ",
-  "application/octet-stream",
-  "binary/octet-stream",
-]) {
-  assert.doesNotThrow(() => assertImageContentType(withType(value)), `${value} allowed`);
-}
-for (const value of ["text/html; charset=utf-8", "application/json", "video/mp4", "text/plain"]) {
-  assert.throws(() => assertImageContentType(withType(value)), /not an image/, `${value} refused`);
-}
+await test("assertImageContentType allows images and byte streams and refuses the rest", () => {
+  const withType = (value: string | null) =>
+    ({ headers: { get: () => value } }) as unknown as Response;
 
-// ---- readCappedChunks / concatBytes -------------------------------------
+  for (const value of [
+    null, // no header at all
+    "",
+    "image/gif",
+    "image/webp; charset=binary",
+    "  IMAGE/PNG  ",
+    "application/octet-stream",
+    "binary/octet-stream",
+  ]) {
+    assert.doesNotThrow(() => assertImageContentType(withType(value)), `${value} allowed`);
+  }
+  for (const value of ["text/html; charset=utf-8", "application/json", "video/mp4", "text/plain"]) {
+    assert.throws(
+      () => assertImageContentType(withType(value)),
+      /not an image/,
+      `${value} refused`,
+    );
+  }
+});
+
+// readCappedChunks / concatBytes.
 const streamed = (parts: number[][]) =>
   ({
     body: new ReadableStream<Uint8Array>({
@@ -165,27 +181,29 @@ const collect = async (response: Response, maxBytes: number) => {
   return [...concatBytes(chunks, total)];
 };
 
-assert.deepEqual(await collect(streamed([[1, 2], [3]]), 10), [1, 2, 3], "reads stream through");
-await assert.rejects(
-  () =>
-    collect(
-      streamed([
-        [1, 2],
-        [3, 4],
-      ]),
-      3,
-    ),
-  ImageTooLargeError,
-  "the cap trips mid-stream, not after buffering",
-);
+await test("readCappedChunks reads a stream through and trips the cap mid-stream", async () => {
+  assert.deepEqual(await collect(streamed([[1, 2], [3]]), 10), [1, 2, 3], "reads stream through");
+  await assert.rejects(
+    () =>
+      collect(
+        streamed([
+          [1, 2],
+          [3, 4],
+        ]),
+        3,
+      ),
+    ImageTooLargeError,
+    "the cap trips mid-stream, not after buffering",
+  );
+});
 
 // A response with no readable body falls back to arrayBuffer(), cap and all.
-const buffered = (bytes: number[]) =>
-  ({
-    body: null,
-    arrayBuffer: async () => new Uint8Array(bytes).buffer,
-  }) as unknown as Response;
-assert.deepEqual(await collect(buffered([5, 6]), 10), [5, 6]);
-await assert.rejects(() => collect(buffered([5, 6]), 1), ImageTooLargeError);
-
-console.log("fetchLimits.test: OK");
+await test("a response with no readable body falls back to arrayBuffer(), cap and all", async () => {
+  const buffered = (bytes: number[]) =>
+    ({
+      body: null,
+      arrayBuffer: async () => new Uint8Array(bytes).buffer,
+    }) as unknown as Response;
+  assert.deepEqual(await collect(buffered([5, 6]), 10), [5, 6]);
+  await assert.rejects(() => collect(buffered([5, 6]), 1), ImageTooLargeError);
+});

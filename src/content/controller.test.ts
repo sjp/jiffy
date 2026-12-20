@@ -5,6 +5,7 @@
 // ./index and are tested in index.test.ts.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { DecodeBudgetError, UnsupportedFormatError } from "../engine/types.ts";
 import { createController } from "./controller.ts";
@@ -66,87 +67,100 @@ const deps = {
 
 const ctrl = createController(deps);
 
-// ---- happy path ------------------------------------------------------------
-const gif = imgWith("http://x/a.gif");
-await ctrl.processImage(gif);
-assert.equal(overlays, 1, "overlay created");
-assert.equal(controls, 1, "controls mounted");
-assert.equal(mountedFormat, "WebP", "the decoded format reaches the controls");
-assert.equal(ctrl.instances.size, 1, "instance registered");
+// These cases share one controller and the stub counters above; each builds on
+// what the one before it left registered.
+await test("the shared controller registers, de-duplicates and tears down players", async (t) => {
+  const gif = imgWith("http://x/a.gif");
 
-// ---- de-duplication --------------------------------------------------------
-await ctrl.processImage(gif);
-assert.equal(overlays, 1, "same element not processed twice");
-assert.equal(ctrl.instances.size, 1);
+  await t.test("an image is enhanced with an overlay and controls", async () => {
+    await ctrl.processImage(gif);
+    assert.equal(overlays, 1, "overlay created");
+    assert.equal(controls, 1, "controls mounted");
+    assert.equal(mountedFormat, "WebP", "the decoded format reaches the controls");
+    assert.equal(ctrl.instances.size, 1, "instance registered");
+  });
 
-// ---- single-frame image is skipped ----------------------------------------
-frameCount = 1;
-closedSources = 0;
-await ctrl.processImage(imgWith("http://x/single.gif"));
-assert.equal(ctrl.instances.size, 1, "single-frame image gets no controls");
-assert.equal(overlays, 1);
-assert.equal(closedSources, 1, "the skipped single-frame image's frame source is closed");
+  await t.test("the same element is not processed twice", async () => {
+    await ctrl.processImage(gif);
+    assert.equal(overlays, 1, "same element not processed twice");
+    assert.equal(ctrl.instances.size, 1);
+  });
 
-// ---- per-element teardown --------------------------------------------------
-frameCount = 3;
-closedSources = 0;
-ctrl.teardown(gif);
-assert.equal(destroyed, 1, "overlay destroyed");
-assert.equal(unmounted, 1, "controls unmounted");
-assert.equal(ctrl.instances.size, 0);
-assert.equal(closedSources, 1, "the torn-down instance's frame source is closed");
+  await t.test("a single-frame image is skipped and its source closed", async () => {
+    frameCount = 1;
+    closedSources = 0;
+    await ctrl.processImage(imgWith("http://x/single.gif"));
+    assert.equal(ctrl.instances.size, 1, "single-frame image gets no controls");
+    assert.equal(overlays, 1);
+    assert.equal(closedSources, 1, "the skipped single-frame image's frame source is closed");
+  });
 
-// ---- multiple instances + global teardown ---------------------------------
-frameCount = 3;
-await ctrl.processImage(imgWith("http://x/1.gif"));
-await ctrl.processImage(imgWith("http://x/2.webp"));
-await ctrl.processImage(imgWith("http://x/3.png"));
-assert.equal(ctrl.instances.size, 3, "multiple images enhanced");
+  await t.test("per-element teardown destroys the overlay and closes the source", async () => {
+    frameCount = 3;
+    closedSources = 0;
+    ctrl.teardown(gif);
+    assert.equal(destroyed, 1, "overlay destroyed");
+    assert.equal(unmounted, 1, "controls unmounted");
+    assert.equal(ctrl.instances.size, 0);
+    assert.equal(closedSources, 1, "the torn-down instance's frame source is closed");
+  });
 
-ctrl.teardownAll();
-assert.equal(ctrl.instances.size, 0, "everything torn down");
+  await t.test("several instances are enhanced and torn down together", async () => {
+    frameCount = 3;
+    await ctrl.processImage(imgWith("http://x/1.gif"));
+    await ctrl.processImage(imgWith("http://x/2.webp"));
+    await ctrl.processImage(imgWith("http://x/3.png"));
+    assert.equal(ctrl.instances.size, 3, "multiple images enhanced");
 
-// ---- reconcile() tears down players whose <img> left the DOM ---------------
-const live = imgWith("http://x/live.gif");
-document.body.appendChild(live);
-await ctrl.processImage(live);
-assert.equal(ctrl.instances.size, 1, "connected image enhanced");
+    ctrl.teardownAll();
+    assert.equal(ctrl.instances.size, 0, "everything torn down");
+  });
 
-const destroyedBefore = destroyed;
-live.remove();
-ctrl.reconcile();
-assert.equal(ctrl.instances.size, 0, "reconcile tore down the removed image");
-assert.equal(destroyed, destroyedBefore + 1, "overlay destroyed on reconcile");
+  await t.test("reconcile tears down players whose img left the dom", async () => {
+    const live = imgWith("http://x/live.gif");
+    document.body.appendChild(live);
+    await ctrl.processImage(live);
+    assert.equal(ctrl.instances.size, 1, "connected image enhanced");
 
-// ---- the removal watcher auto-attaches while players are live --------------
-// No manual observe() call: enhancing an image must lazily start the watcher,
-// and a later removal is reconciled automatically (debounced via microtask).
-const watched = imgWith("http://x/watched.gif");
-document.body.appendChild(watched);
-await ctrl.processImage(watched);
-assert.equal(ctrl.instances.size, 1, "watched image enhanced");
+    const destroyedBefore = destroyed;
+    live.remove();
+    ctrl.reconcile();
+    assert.equal(ctrl.instances.size, 0, "reconcile tore down the removed image");
+    assert.equal(destroyed, destroyedBefore + 1, "overlay destroyed on reconcile");
+  });
 
-watched.remove();
-await flush(); // let the watcher's microtask-coalesced reconcile run
-assert.equal(ctrl.instances.size, 0, "watcher tore down the removed image");
+  await t.test("the removal watcher auto-attaches while players are live", async () => {
+    // No manual observe() call: enhancing an image must lazily start the watcher,
+    // and a later removal is reconciled automatically (debounced via microtask).
+    const watched = imgWith("http://x/watched.gif");
+    document.body.appendChild(watched);
+    await ctrl.processImage(watched);
+    assert.equal(ctrl.instances.size, 1, "watched image enhanced");
 
-// The watcher detaches when the registry empties and re-attaches on the next
-// enhance, so the idle→active→idle→active cycle keeps reconciling removals.
-const again = imgWith("http://x/again.gif");
-document.body.appendChild(again);
-await ctrl.processImage(again);
-assert.equal(ctrl.instances.size, 1, "re-enhanced after going idle");
+    watched.remove();
+    await flush(); // let the watcher's microtask-coalesced reconcile run
+    assert.equal(ctrl.instances.size, 0, "watcher tore down the removed image");
+  });
 
-again.remove();
-await flush();
-assert.equal(ctrl.instances.size, 0, "watcher re-attached and reconciled the removal");
-ctrl.teardownAll();
+  await t.test("the watcher detaches when idle and re-attaches on the next enhance", async () => {
+    // The watcher detaches when the registry empties and re-attaches on the next
+    // enhance, so the idle→active→idle→active cycle keeps reconciling removals.
+    const again = imgWith("http://x/again.gif");
+    document.body.appendChild(again);
+    await ctrl.processImage(again);
+    assert.equal(ctrl.instances.size, 1, "re-enhanced after going idle");
 
-// ---- cancel aborts an in-flight load ---------------------------------------
+    again.remove();
+    await flush();
+    assert.equal(ctrl.instances.size, 0, "watcher re-attached and reconciled the removal");
+    ctrl.teardownAll();
+  });
+});
+
 // A teardown() while decode is still running must abort the signal handed to
 // decode (so its loop can bail), report no ready/error status, drop any late
 // result, and leave no instance behind.
-{
+await test("cancel aborts an in-flight load", async () => {
   let capturedSignal: AbortSignal | undefined;
   let resolveDecode: (v: unknown) => void = () => {};
   const statuses: string[] = [];
@@ -208,10 +222,9 @@ ctrl.teardownAll();
   );
   assert.equal(cancelCtrl.instances.size, 0, "no instance left after cancel");
   assert.equal(closed, 1, "a late decode result's frame source is closed, not leaked");
-}
+});
 
-// ---- teardownAll aborts in-flight loads ------------------------------------
-{
+await test("teardownAll aborts in-flight loads", async () => {
   let capturedSignal: AbortSignal | undefined;
   const allDeps = {
     fetchBytes: async () => new ArrayBuffer(8),
@@ -238,14 +251,13 @@ ctrl.teardownAll();
   assert.equal(capturedSignal!.aborted, false, "in-flight signal live");
   allCtrl.teardownAll();
   assert.equal(capturedSignal!.aborted, true, "teardownAll aborts in-flight loads");
-}
+});
 
-// ---- an over-budget decode reports "too-large" -----------------------------
 // A DecodeBudgetError (image exceeds the memory ceiling) is surfaced as a
 // distinct status, not a generic error, so the toast can say so — with the size
 // the decoder measured, formatted here so the content script needn't import the
 // engine to render it.
-{
+await test('an over-budget decode reports "too-large"', async () => {
   const statuses: string[] = [];
   let reported: string | undefined;
   const budgetDeps = {
@@ -278,14 +290,13 @@ ctrl.teardownAll();
   );
   assert.equal(reported, "~1.8 GB", "the estimated size travels with the status");
   assert.equal(budgetCtrl.instances.size, 0, "no instance created for an over-budget image");
-}
+});
 
-// ---- a format this browser can't decode reports "unsupported" -------------
 // Animated AVIF where WebCodecs ImageDecoder is missing. The image is fine and
 // the browser animates it in the page — only Jiffy can't drive it — so this
 // reports as its own outcome, carrying the format name for the toast, rather
 // than as the generic error.
-{
+await test('a format this browser can\'t decode reports "unsupported"', async () => {
   const statuses: string[] = [];
   let reported: string | undefined;
   const unsupportedDeps = {
@@ -318,16 +329,15 @@ ctrl.teardownAll();
   );
   assert.equal(reported, "Animated AVIF", "the format name travels with the status");
   assert.equal(unsupportedCtrl.instances.size, 0, "no instance created for an undecodable image");
-}
+});
 
-// ---- cancel then immediately re-pick the same image -------------------------
 // The stale pipeline's rejection lands after the new pick has registered its own
 // AbortController under the same <img>. Keyed by presence it would report the
 // stale failure and delete the new pick's entry, which then finds itself
 // "torn down" and silently drops its frames — the user picks and gets nothing.
 // Keyed by identity, the stale pipeline sees the map is no longer its own and
 // stays out of the way.
-{
+await test("cancel then immediately re-pick the same image", async () => {
   const stale: string[] = [];
   const fresh: string[] = [];
   let failFirstFetch!: (err: unknown) => void;
@@ -379,14 +389,13 @@ ctrl.teardownAll();
   assert.deepEqual(stale, ["loading"], "the superseded pipeline reports nothing after its cancel");
   assert.deepEqual(fresh, ["loading", "ready"], "the re-pick runs to ready");
   assert.equal(raceCtrl.instances.size, 1, "the re-pick's instance survives the stale rejection");
-}
+});
 
-// ---- a change of source tears the overlay down ----------------------------
 // The element outlives the picture on carousels, lazy-loaders and SPAs. The
 // overlay is tied to the bytes we decoded, so once the <img> has loaded a
 // different URL the instance must go rather than paint the old animation over
 // the new image (which the overlay's `visibility: hidden` would keep hidden).
-{
+await test("a change of source tears the overlay down", async () => {
   const swapCtrl = createController(deps);
   const swap = imgWith("http://x/first.gif");
   document.body.appendChild(swap);
@@ -422,15 +431,14 @@ ctrl.teardownAll();
   assert.equal(destroyed, beforeDetach + 1, "the source listener is removed on teardown");
   swapCtrl.teardownAll();
   document.body.replaceChildren();
-}
+});
 
-// ---- a throw while mounting undoes the steps that already ran -------------
 // The overlay hides the <img> as soon as it is created. If mounting the controls
 // then throws, the overlay must come down again (restoring the image) and the
 // frame source must be closed; otherwise the page's image stays hidden under a
 // frozen canvas with no ✕, and with nothing registered a re-pick would stack a
 // second overlay on top.
-{
+await test("a throw while mounting undoes the steps that already ran", async () => {
   const statuses: string[] = [];
   let created = 0;
   let destroyedHere = 0;
@@ -486,13 +494,12 @@ ctrl.teardownAll();
   assert.equal(mountCtrl.instances.size, 1, "a re-pick after a failed mount registers");
   mountCtrl.teardownAll();
   document.body.replaceChildren();
-}
+});
 
-// ---- a throw from the overlay itself leaves nothing behind -----------------
 // The step before the controls: nothing has been put on the page yet that the
 // unwind could miss, but the frame source is already open and must be closed,
 // and the image must be pickable again.
-{
+await test("a throw from the overlay itself leaves nothing behind", async () => {
   const statuses: string[] = [];
   let closedHere = 0;
   let mounted = 0;
@@ -547,10 +554,9 @@ ctrl.teardownAll();
   overlayCtrl.teardownAll();
   assert.equal(closedHere, 2, "…and its own frame source, closed on teardown");
   document.body.replaceChildren();
-}
+});
 
-// ---- a throw from the engine still closes the frame source ----------------
-{
+await test("a throw from the engine still closes the frame source", async () => {
   let closedHere = 0;
   let created = 0;
   const engineFailDeps = {
@@ -584,6 +590,4 @@ ctrl.teardownAll();
   assert.equal(closedHere, 1, "the frame source is closed when the engine fails");
   assert.equal(created, 0, "no overlay is created when the engine fails");
   assert.equal(engineCtrl.instances.size, 0, "a failed engine registers no instance");
-}
-
-console.log("content-controller.test: OK");
+});

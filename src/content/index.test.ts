@@ -5,6 +5,7 @@
 // fetched until the user actually asks for it.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import type { StatusFn } from "./controller.ts";
 import {
@@ -94,47 +95,54 @@ const reset = () => {
   document.body.innerHTML = "";
 };
 
-// ---- the bundle is not touched until the user asks for it ------------------
-stubPlayerLoader();
-assert.equal(imports, 0, "an idle page never reaches for the player bundle");
+// Each case builds on the import count the one before it left behind.
+await test("the bundle is not touched until the user asks for it", async (t) => {
+  await t.test("an idle page never reaches for the player bundle", () => {
+    stubPlayerLoader();
+    assert.equal(imports, 0, "an idle page never reaches for the player bundle");
+  });
 
-// Entering pick mode warms it: the user has declared intent, so the bundle is
-// usually there by the time they click, and the pick lands with no "Loading…".
-enterPickMode();
-await flush();
-assert.equal(imports, 1, "entering pick mode warms the player bundle");
-exitPickMode();
+  await t.test("entering pick mode warms the player bundle", async () => {
+    // Entering pick mode warms it: the user has declared intent, so the bundle is
+    // usually there by the time they click, and the pick lands with no "Loading…".
+    enterPickMode();
+    await flush();
+    assert.equal(imports, 1, "entering pick mode warms the player bundle");
+    exitPickMode();
+  });
 
-enterPickMode();
-await flush();
-assert.equal(imports, 1, "a second pick reuses the loaded bundle");
-exitPickMode();
+  await t.test("a second pick reuses the loaded bundle", async () => {
+    enterPickMode();
+    await flush();
+    assert.equal(imports, 1, "a second pick reuses the loaded bundle");
+    exitPickMode();
+  });
+});
 
-// ---- pick-mode state machine -----------------------------------------------
-enterPickMode();
-assert.equal(isPicking(), true, "pick mode sets crosshair cursor");
+await test("escape exits pick mode", () => {
+  enterPickMode();
+  assert.equal(isPicking(), true, "pick mode sets crosshair cursor");
 
-// Escape cancels.
-document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-assert.equal(isPicking(), false, "Escape exits pick mode");
+  // Escape cancels.
+  document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(isPicking(), false, "Escape exits pick mode");
+});
 
-// Clicking something that isn't an image cancels too — and the click is left
-// alone (not swallowed) so a link still navigates.
-enterPickMode();
-assert.equal(isPicking(), true);
-const notAnImage = document.createElement("div");
-document.body.appendChild(notAnImage);
-const plainClick = new window.MouseEvent("click", { bubbles: true, cancelable: true });
-notAnImage.dispatchEvent(plainClick);
-assert.equal(isPicking(), false, "clicking a non-image exits pick mode");
-assert.equal(plainClick.defaultPrevented, false, "a cancelling click isn't swallowed");
+await test("clicking a non-image exits pick mode and the click isn't swallowed", () => {
+  // Clicking something that isn't an image cancels too — and the click is left
+  // alone (not swallowed) so a link still navigates.
+  enterPickMode();
+  assert.equal(isPicking(), true);
+  const notAnImage = document.createElement("div");
+  document.body.appendChild(notAnImage);
+  const plainClick = new window.MouseEvent("click", { bubbles: true, cancelable: true });
+  notAnImage.dispatchEvent(plainClick);
+  assert.equal(isPicking(), false, "clicking a non-image exits pick mode");
+  assert.equal(plainClick.defaultPrevented, false, "a cancelling click isn't swallowed");
 
-exitPickMode(); // no-op if already exited
-reset();
-
-// ---- pick mode accepts any <img>, whatever its URL --------------------------
-// There is no extension pre-filter: opaque CDN paths, signed URLs and
-// blob:/data: sources are all valid picks — decode() decides if they animate.
+  exitPickMode(); // no-op if already exited
+  reset();
+});
 
 /** Enter pick mode against the stub player and click `img`. */
 const pickClick = (img: HTMLImageElement) => {
@@ -145,57 +153,63 @@ const pickClick = (img: HTMLImageElement) => {
   return event;
 };
 
-for (const url of [
-  "http://cdn.example/media/abc123", // extension-less CDN path
-  "http://cdn.example/image?id=7&format=gif", // extension only in the query
-  "http://cdn.example/p/9f3a?sig=deadbeef", // opaque signed URL
-  "blob:http://x/2f8c-4f2a", // lazy-loading library
-  "data:image/gif;base64,R0lGOD", // inline bytes
-  "http://x/photo.jpg", // a static-looking extension is still a pick
-]) {
+await test("pick mode accepts any img, whatever its url", async () => {
+  // There is no extension pre-filter: opaque CDN paths, signed URLs and
+  // blob:/data: sources are all valid picks — decode() decides if they animate.
+  for (const url of [
+    "http://cdn.example/media/abc123", // extension-less CDN path
+    "http://cdn.example/image?id=7&format=gif", // extension only in the query
+    "http://cdn.example/p/9f3a?sig=deadbeef", // opaque signed URL
+    "blob:http://x/2f8c-4f2a", // lazy-loading library
+    "data:image/gif;base64,R0lGOD", // inline bytes
+    "http://x/photo.jpg", // a static-looking extension is still a pick
+  ]) {
+    reset();
+    const img = imgWith(url);
+    const event = pickClick(img);
+    await flush();
+    assert.equal(picked, img, `picked image with opaque URL: ${url}`);
+    assert.equal(event.defaultPrevented, true, "the picking click is swallowed");
+    assert.equal(isPicking(), false, "a pick exits pick mode");
+  }
+});
+
+await test("clicking an already-enhanced image toggles it back off", async () => {
   reset();
-  const img = imgWith(url);
-  const event = pickClick(img);
+  const enhanced = imgWith("http://cdn.example/media/toggle");
+  instances.set(enhanced, {});
+  pickClick(enhanced);
   await flush();
-  assert.equal(picked, img, `picked image with opaque URL: ${url}`);
-  assert.equal(event.defaultPrevented, true, "the picking click is swallowed");
-  assert.equal(isPicking(), false, "a pick exits pick mode");
-}
+  assert.equal(tornDown, enhanced, "clicking an enhanced image tears it down");
+});
 
-// Clicking an already-enhanced image toggles it back off.
-reset();
-const enhanced = imgWith("http://cdn.example/media/toggle");
-instances.set(enhanced, {});
-pickClick(enhanced);
-await flush();
-assert.equal(tornDown, enhanced, "clicking an enhanced image tears it down");
+await test("a pick's status surfaces the matching toast", async () => {
+  // A static image surfaces the "Not an animated image" toast at the click point.
+  reset();
+  const staticImg = imgWith("http://cdn.example/media/static");
+  pickClick(staticImg);
+  await flush();
+  assert.equal(picked, staticImg, "the static image was still processed");
+  assert.ok(lastStatus, "a status reporter is handed to processImage");
+  lastStatus("not-animated");
+  assert.match(toastText(), /Not an animated image/, "not-animated surfaces a toast");
 
-// A static image surfaces the "Not an animated image" toast at the click point.
-reset();
-const staticImg = imgWith("http://cdn.example/media/static");
-pickClick(staticImg);
-await flush();
-assert.equal(picked, staticImg, "the static image was still processed");
-assert.ok(lastStatus, "a status reporter is handed to processImage");
-lastStatus("not-animated");
-assert.match(toastText(), /Not an animated image/, "not-animated surfaces a toast");
+  // A format this browser has no decoder for names itself, so the message reads
+  // as a limit of the browser rather than as Jiffy failing on a good image.
+  lastStatus("unsupported", "Animated AVIF");
+  assert.match(
+    toastText(),
+    /Animated AVIF isn't supported in this browser/,
+    "unsupported surfaces a toast naming the format",
+  );
+  reset();
+});
 
-// A format this browser has no decoder for names itself, so the message reads
-// as a limit of the browser rather than as Jiffy failing on a good image.
-lastStatus("unsupported", "Animated AVIF");
-assert.match(
-  toastText(),
-  /Animated AVIF isn't supported in this browser/,
-  "unsupported surfaces a toast naming the format",
-);
-reset();
-
-// ---- an image under an overlay is still picked ------------------------------
 // Card layouts stack a stretched link (or a caption gradient, or our own canvas
 // once the image is enhanced) over the image, so the click target is that
 // overlay and closest("img") sees nothing. The click POINT is hit-tested
 // instead — see ./pick. jsdom has no elementsFromPoint, so stand one in.
-{
+await test("an image under an overlay is still picked", async () => {
   const stackAt = new Map<string, Element[]>();
   const doc = document as unknown as {
     elementsFromPoint?: (x: number, y: number) => Element[];
@@ -260,14 +274,13 @@ reset();
 
   delete doc.elementsFromPoint;
   reset();
-}
+});
 
-// ---- hovering in pick mode outlines the image that would be picked ---------
 // The crosshair says Jiffy is armed but not what it's aimed at, which on a dense
 // page (or an image under an overlay) is exactly the ambiguity. The box is
 // resolved with the same hit test the click uses, so what it outlines is what
 // the click delivers.
-{
+await test("hovering in pick mode outlines the image that would be picked", async () => {
   const stackAt = new Map<string, Element[]>();
   const doc = document as unknown as {
     elementsFromPoint?: (x: number, y: number) => Element[];
@@ -339,14 +352,13 @@ reset();
 
   delete doc.elementsFromPoint;
   reset();
-}
+});
 
-// ---- the press is taken too, not just the click ----------------------------
 // Pages open lightboxes, start drags and move focus on pointerdown/mousedown, so
 // intercepting `click` alone let the page act first and the pick land on a page
 // that had already changed under it. Over an image the press is swallowed;
 // anywhere else it stays the page's, since the click is about to cancel anyway.
-{
+await test("the press is taken too, not just the click", async () => {
   const stackAt = new Map<string, Element[]>();
   const doc = document as unknown as {
     elementsFromPoint?: (x: number, y: number) => Element[];
@@ -414,15 +426,14 @@ reset();
 
   delete doc.elementsFromPoint;
   reset();
-}
+});
 
-// ---- an enhanced image toggles off though the hit test can't see it --------
 // The overlay hides the <img> with `visibility: hidden` and its host takes no
 // pointer events, and a real hit test skips both — so a click on a player lands
 // on whatever is under the image, often the link wrapping it. Live players are
 // matched by their box instead, or that click would leave the player up and let
 // the link navigate.
-{
+await test("an enhanced image toggles off though the hit test can't see it", async () => {
   const stackAt = new Map<string, Element[]>();
   const doc = document as unknown as {
     elementsFromPoint?: (x: number, y: number) => Element[];
@@ -496,12 +507,11 @@ reset();
 
   delete doc.elementsFromPoint;
   reset();
-}
+});
 
-// ---- a first pick before the bundle arrives shows "Loading…" ---------------
 // The warm-up in enterPickMode usually wins the race, but on a cold, slow load
 // the click must not look like it did nothing.
-{
+await test('a first pick before the bundle arrives shows "Loading\u2026"', async () => {
   let release: (module: { controller: never }) => void = () => {};
   stubPlayerLoader(() => new Promise((resolve) => (release = resolve)));
 
@@ -517,10 +527,9 @@ reset();
   await flush();
   assert.equal(picked, slow, "the pick resumes once the bundle has loaded");
   reset();
-}
+});
 
-// ---- a failed bundle load reports an error and stays retryable -------------
-{
+await test("a failed bundle load reports an error and stays retryable", async () => {
   stubPlayerLoader(() => Promise.reject(new Error("blocked")));
   const failing = imgWith("http://x/fail.gif");
   document.body.appendChild(failing);
@@ -541,13 +550,12 @@ reset();
   assert.ok(imports > before, "a later pick retries the import");
   assert.equal(picked, retry, "the retry succeeds");
   reset();
-}
+});
 
-// ---- an outcome takes the toast's ✕ away -----------------------------------
 // The "Loading…" toast is cancellable and the same toast is then reused for the
 // outcome, so without this the ✕ would sit beside "Couldn't load this image" for
 // the whole auto-dismiss with nothing left to cancel.
-{
+await test("an outcome takes the toast's \u2715 away", async () => {
   let release: (module: { controller: never }) => void = () => {};
   stubPlayerLoader(() => new Promise((resolve) => (release = resolve)));
   reset();
@@ -566,7 +574,7 @@ reset();
   assert.equal(toastCancel(), null, "the outcome drops the ✕");
   reset();
   stubPlayerLoader();
-}
+});
 
 // ---- standalone image: toolbar toggles directly (ImageDocument) ------------
 // Firefox renders a directly-opened .gif/.webp as an ImageDocument: contentType
@@ -576,65 +584,74 @@ reset();
 const setContentType = (value: string) =>
   Object.defineProperty(document, "contentType", { value, configurable: true });
 
-// Normal page (not an ImageDocument): returns false → caller uses pick mode.
+await test("a normal page is not handled as a standalone image", () => {
+  // Normal page (not an ImageDocument): returns false → caller uses pick mode.
+  setContentType("text/html");
+  reset();
+  document.body.appendChild(imgWith("http://x/page.gif"));
+  assert.equal(enhanceStandaloneImage(), false, "normal page → not handled");
+  assert.equal(picked, null, "normal page is not auto-enhanced");
+});
+
+await test("a standalone gif document toggles on and off from the toolbar", async () => {
+  // Standalone GIF document: first click enhances the single <img>.
+  setContentType("image/gif");
+  reset();
+  const standaloneGif = imgWith("http://x/standalone.gif");
+  document.body.appendChild(standaloneGif);
+  assert.equal(enhanceStandaloneImage(), true, "standalone GIF → handled");
+  await flush();
+  assert.equal(picked, standaloneGif, "first toolbar click enhances the GIF");
+
+  // Second click toggles it back off (tears down).
+  assert.equal(enhanceStandaloneImage(), true, "still handled");
+  await flush();
+  assert.equal(tornDown, standaloneGif, "second toolbar click tears it down");
+});
+
+await test("a standalone webp document is enhanced", async () => {
+  // Standalone WebP document.
+  setContentType("image/webp");
+  reset();
+  const standaloneWebP = imgWith("http://x/standalone.webp");
+  document.body.appendChild(standaloneWebP);
+  assert.equal(enhanceStandaloneImage(), true, "standalone WebP → handled");
+  await flush();
+  assert.equal(picked, standaloneWebP, "standalone WebP enhanced");
+});
+
+await test("a standalone apng document is enhanced", async () => {
+  // Standalone APNG document.
+  setContentType("image/apng");
+  reset();
+  const standaloneApng = imgWith("http://x/standalone.apng");
+  document.body.appendChild(standaloneApng);
+  assert.equal(enhanceStandaloneImage(), true, "standalone APNG → handled");
+  await flush();
+  assert.equal(picked, standaloneApng, "standalone APNG enhanced");
+});
+
+await test("the content type alone decides that an image document's img is enhanced", async () => {
+  // The content type is the only gate: an image document's <img> is enhanced
+  // whatever its URL looks like (Firefox serves these from opaque paths too).
+  setContentType("image/gif");
+  reset();
+  const standaloneOpaque = imgWith("http://cdn.example/media/xyz");
+  document.body.appendChild(standaloneOpaque);
+  assert.equal(enhanceStandaloneImage(), true, "image doc → handled");
+  await flush();
+  assert.equal(picked, standaloneOpaque, "opaque URL in an image document is enhanced");
+});
+
 setContentType("text/html");
 reset();
-document.body.appendChild(imgWith("http://x/page.gif"));
-assert.equal(enhanceStandaloneImage(), false, "normal page → not handled");
-assert.equal(picked, null, "normal page is not auto-enhanced");
 
-// Standalone GIF document: first click enhances the single <img>.
-setContentType("image/gif");
-reset();
-const standaloneGif = imgWith("http://x/standalone.gif");
-document.body.appendChild(standaloneGif);
-assert.equal(enhanceStandaloneImage(), true, "standalone GIF → handled");
-await flush();
-assert.equal(picked, standaloneGif, "first toolbar click enhances the GIF");
-
-// Second click toggles it back off (tears down).
-assert.equal(enhanceStandaloneImage(), true, "still handled");
-await flush();
-assert.equal(tornDown, standaloneGif, "second toolbar click tears it down");
-
-// Standalone WebP document.
-setContentType("image/webp");
-reset();
-const standaloneWebP = imgWith("http://x/standalone.webp");
-document.body.appendChild(standaloneWebP);
-assert.equal(enhanceStandaloneImage(), true, "standalone WebP → handled");
-await flush();
-assert.equal(picked, standaloneWebP, "standalone WebP enhanced");
-
-// Standalone APNG document.
-setContentType("image/apng");
-reset();
-const standaloneApng = imgWith("http://x/standalone.apng");
-document.body.appendChild(standaloneApng);
-assert.equal(enhanceStandaloneImage(), true, "standalone APNG → handled");
-await flush();
-assert.equal(picked, standaloneApng, "standalone APNG enhanced");
-
-// The content type is the only gate: an image document's <img> is enhanced
-// whatever its URL looks like (Firefox serves these from opaque paths too).
-setContentType("image/gif");
-reset();
-const standaloneOpaque = imgWith("http://cdn.example/media/xyz");
-document.body.appendChild(standaloneOpaque);
-assert.equal(enhanceStandaloneImage(), true, "image doc → handled");
-await flush();
-assert.equal(picked, standaloneOpaque, "opaque URL in an image document is enhanced");
-
-setContentType("text/html");
-reset();
-
-// ---- cross-frame pick coordination -----------------------------------------
 // The content script runs in every frame, so PICK_GIF arms all of them. The
 // frame that resolves the pick announces it (PICK_ENDED → background) and the
 // background fans EXIT_PICK back out so no other frame is left armed. The
 // self-disarming safety nets must stay LOCAL: broadcasting from them would
 // cancel a sibling frame right before it handles the click it was armed for.
-{
+await test("a resolved pick is announced to other frames but local safety nets stay local", async () => {
   const sent: unknown[] = [];
   let listener: ((message: unknown) => unknown) | null = null;
   // init() ran at import time with no `browser` global (a no-op); install a fake
@@ -713,12 +730,11 @@ reset();
   teardownInit();
   assert.equal(toreDownAll, teardownsBefore + 1, "teardown drains the loaded player");
   delete (globalThis as Record<string, unknown>).browser;
-}
+});
 
-// ---- standalone handling is top-frame-only ---------------------------------
 // An <iframe> pointed at a .gif is an image document too, and a page can hold
 // many; sub-frames fall through to pick mode instead of all toggling at once.
-{
+await test("standalone handling is top-frame-only", async () => {
   setContentType("image/gif");
   reset();
   document.body.appendChild(imgWith("http://x/framed.gif"));
@@ -737,6 +753,4 @@ reset();
   assert.equal(picked, framed, "the top frame's image document is enhanced");
   setContentType("text/html");
   reset();
-}
-
-console.log("content-loader.test: OK");
+});

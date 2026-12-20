@@ -8,6 +8,7 @@
 // Run: `npm test`. Uses the software canvas from ../test/fakeCanvas.
 
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import {
   FakeImageBitmap,
@@ -69,8 +70,7 @@ const look = (bitmap: ImageBitmap): Seen => {
   return { bitmap: fake, value: fake.data[0]!, open: !fake.closed };
 };
 
-// ---- a burst of renders evicts each frame, but never while it's lent ------
-{
+await test("a burst of renders evicts each frame, but never while it's lent", async () => {
   const { source } = build();
   // Fired together, so every render after the first evicts the one before it.
   const pending = [0, 1, 2, 3].map((i) => source.withBitmap(i, look));
@@ -90,10 +90,9 @@ const look = (bitmap: ImageBitmap): Seen => {
     "the cache of one closed every frame but the last once it was returned",
   );
   source.close();
-}
+});
 
-// ---- a cache hit is lent synchronously ------------------------------------
-{
+await test("a cache hit is lent synchronously", async () => {
   const { source, produced } = build();
   await source.withBitmap(2, () => {});
   const hit = source.withBitmap(2, look);
@@ -112,10 +111,9 @@ const look = (bitmap: ImageBitmap): Seen => {
   assert.ok((await nested!).open, "the nested frame is lent once produced");
   assert.ok(outer.bitmap.closed, "and the earlier frame is evicted only after that");
   source.close();
-}
+});
 
-// ---- nothing is lent once the source can't produce the frame ---------------
-{
+await test("nothing is lent once the source can't produce the frame", async () => {
   let fail = true;
   const { source } = build(() => fail);
   let called = 0;
@@ -143,14 +141,13 @@ const look = (bitmap: ImageBitmap): Seen => {
     "a closed source rejects",
   );
   assert.equal(called, 0, "and lends nothing");
-}
+});
 
-// ---- playing forwards lends the work canvas and caches nothing --------------
 // `withImage` is how the overlay draws. A frame played forwards is drawn
 // straight from the work canvas, so taking a bitmap of it as well would only
 // copy the canvas again; a frame reached any other way is cached, so scrubbing
 // back to it is a hit.
-{
+await test("playing forwards lends the work canvas and caches nothing", async () => {
   const canvas = new FakeOffscreenCanvas(1, 1);
   const keyframe: ImageBitmap = new FakeImageBitmap(canvas);
   const produced: number[] = [];
@@ -193,4 +190,4 @@ const look = (bitmap: ImageBitmap): Seen => {
   snapshots.restore();
   source.close();
   await assert.rejects(async () => source.withImage(4, value), /closed/, "a closed source rejects");
-}
+});

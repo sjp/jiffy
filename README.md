@@ -246,7 +246,10 @@ the project reference in it.
 Tests are bundled with esbuild (for JSX and the `.css` import) and run one
 process per file, concurrently; see `scripts/test.mjs`. A passing file prints
 one line and swallows its own output — set `JIFFY_TEST_VERBOSE=1` to see it, and
-the `console.debug` the tests deliberately provoke along with it.
+the `console.debug` the tests deliberately provoke along with it. Each file is a
+series of named `node:test` cases, so a failed case doesn't stop the rest of the
+file. To narrow a run, pass a piece of a file's path, a name pattern, or both:
+`npm test -- Scrubber --test-name-pattern="follows the clock"`.
 
 `test:smoke` is the one test that isn't headless. It loads `dist-chrome/` into
 the oldest Chrome `minimum_chrome_version` claims to support — downloaded from

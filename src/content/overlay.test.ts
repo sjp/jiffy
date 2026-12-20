@@ -9,6 +9,7 @@
 // meaningfully exercise.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import type { FrameSource } from "../engine/frameSource.ts";
 import type { Engine, EngineState } from "../engine/types.ts";
@@ -118,75 +119,84 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const img = document.createElement("img");
 document.body.appendChild(img);
 
-// ---- the canvas takes its buffer size from the source ---------------------
-
 const engine = fakeEngine();
 const source = deferredSource([0, 4]);
 const overlay = createOverlay(img, engine, source);
 
-assert.equal(overlay.canvas.width, 8, "drawing buffer width comes from the source");
-assert.equal(overlay.canvas.height, 4, "drawing buffer height comes from the source");
+// Each case builds on the frame the one before it left the engine and overlay on.
+await test("frames reach the canvas in order", async (t) => {
+  await t.test("the canvas takes its buffer size from the source", () => {
+    assert.equal(overlay.canvas.width, 8, "drawing buffer width comes from the source");
+    assert.equal(overlay.canvas.height, 4, "drawing buffer height comes from the source");
+  });
 
-// ---- a resident frame paints synchronously --------------------------------
-// Frame 0 is a keyframe, so the initial paint has already happened by the time
-// createOverlay returns — no waiting for a microtask.
-assert.deepEqual(drawn, [{ resident: 0 }], "the initial frame paints immediately");
+  // Frame 0 is a keyframe, so the initial paint has already happened by the time
+  // createOverlay returns — no waiting for a microtask.
+  await t.test("a resident frame paints synchronously", () => {
+    assert.deepEqual(drawn, [{ resident: 0 }], "the initial frame paints immediately");
+  });
 
-// ---- a recomposited frame paints when it arrives --------------------------
-drawn.length = 0;
-engine.emit(1);
-assert.deepEqual(drawn, [], "nothing painted while the frame is still being built");
-source.settle(1);
-await flush();
-assert.deepEqual(drawn, [{ recomposited: 1 }], "the frame paints once it resolves");
+  await t.test("a recomposited frame paints when it arrives", async () => {
+    drawn.length = 0;
+    engine.emit(1);
+    assert.deepEqual(drawn, [], "nothing painted while the frame is still being built");
+    source.settle(1);
+    await flush();
+    assert.deepEqual(drawn, [{ recomposited: 1 }], "the frame paints once it resolves");
+  });
 
-// ---- a stale frame is dropped ---------------------------------------------
-// Scrubbing fast asks for several frames at once; whichever resolves, only the
-// one the engine is actually on may reach the canvas.
-drawn.length = 0;
-engine.emit(2);
-engine.emit(3);
-source.settle(2); // the older request resolves last
-source.settle(3);
-await flush();
-assert.deepEqual(drawn, [{ recomposited: 3 }], "only the newest requested frame paints");
+  // Scrubbing fast asks for several frames at once; whichever resolves, only the
+  // one the engine is actually on may reach the canvas.
+  await t.test("a stale frame is dropped", async () => {
+    drawn.length = 0;
+    engine.emit(2);
+    engine.emit(3);
+    source.settle(2); // the older request resolves last
+    source.settle(3);
+    await flush();
+    assert.deepEqual(drawn, [{ recomposited: 3 }], "only the newest requested frame paints");
+  });
 
-// A resident frame requested after a pending one also wins.
-drawn.length = 0;
-engine.emit(5);
-engine.emit(4); // resident → paints straight away
-assert.deepEqual(drawn, [{ resident: 4 }], "the resident frame paints immediately");
-source.settle(5);
-await flush();
-assert.deepEqual(drawn, [{ resident: 4 }], "the superseded async frame is dropped");
+  await t.test("a resident frame requested after a pending one also wins", async () => {
+    drawn.length = 0;
+    engine.emit(5);
+    engine.emit(4); // resident → paints straight away
+    assert.deepEqual(drawn, [{ resident: 4 }], "the resident frame paints immediately");
+    source.settle(5);
+    await flush();
+    assert.deepEqual(drawn, [{ resident: 4 }], "the superseded async frame is dropped");
+  });
 
-// ---- nothing paints after teardown ----------------------------------------
-drawn.length = 0;
-engine.emit(6);
-overlay.destroy();
-source.settle(6);
-await flush();
-assert.deepEqual(drawn, [], "a frame arriving after destroy() is discarded");
-assert.equal(overlay.canvas.isConnected, false, "the canvas is removed on destroy");
+  await t.test("nothing paints after teardown", async () => {
+    drawn.length = 0;
+    engine.emit(6);
+    overlay.destroy();
+    source.settle(6);
+    await flush();
+    assert.deepEqual(drawn, [], "a frame arriving after destroy() is discarded");
+    assert.equal(overlay.canvas.isConnected, false, "the canvas is removed on destroy");
+  });
+});
 
 // A rejected frame (a source closed mid-flight) must not throw into the console.
-const rejecting = {
-  width: 2,
-  height: 2,
-  frameCount: 1,
-  withImage: () => Promise.reject(new Error("frameSource: closed")),
-  close() {},
-} as unknown as FrameSource;
-const engine2 = fakeEngine();
-const overlay2 = createOverlay(img, engine2, rejecting);
-await flush();
-overlay2.destroy();
+await test("a rejected frame doesn't throw into the console", async () => {
+  const rejecting = {
+    width: 2,
+    height: 2,
+    frameCount: 1,
+    withImage: () => Promise.reject(new Error("frameSource: closed")),
+    close() {},
+  } as unknown as FrameSource;
+  const engine2 = fakeEngine();
+  const overlay2 = createOverlay(img, engine2, rejecting);
+  await flush();
+  overlay2.destroy();
+});
 
-// ---- the img is hidden with visibility, not opacity -----------------------
 // The canvas covers the img, so the original has to go; doing it with `opacity`
 // meant writing to the property lazy-loaders and hover rules animate, and then
 // putting a stale value back at teardown.
-{
+await test("the img is hidden with visibility, not opacity", async () => {
   const styled = document.createElement("img");
   styled.style.setProperty("opacity", "0.25");
   document.body.appendChild(styled);
@@ -204,7 +214,7 @@ overlay2.destroy();
     "the page's opacity is left alone",
   );
 
-  // ---- the canvas mirrors the img's opacity, live -------------------------
+  // The canvas mirrors the img's opacity, live.
   assert.equal(overlay3.canvas.style.opacity, "0.25", "the canvas takes the img's opacity");
   // Nothing scrolls or resizes here: the style write alone has to be noticed.
   styled.style.setProperty("opacity", "1"); // a lazy-loader finishing its fade
@@ -212,14 +222,13 @@ overlay2.destroy();
   flushFrame();
   assert.equal(overlay3.canvas.style.opacity, "1", "and follows it when the page changes it");
 
-  // ---- teardown puts the page's own visibility back -----------------------
+  // Teardown puts the page's own visibility back.
   overlay3.destroy();
   assert.equal(styled.style.getPropertyValue("visibility"), "", "the hide is removed on destroy");
   assert.equal(styled.style.getPropertyValue("opacity"), "1", "the page's own opacity survives");
-}
+});
 
-// An inline visibility the page set itself is restored, priority included.
-{
+await test("an inline visibility the page set itself is restored, priority included", () => {
   const hidden = document.createElement("img");
   hidden.style.setProperty("visibility", "collapse", "important");
   document.body.appendChild(hidden);
@@ -232,12 +241,11 @@ overlay2.destroy();
     "important",
     "with the priority it had",
   );
-}
+});
 
-// ---- an off-screen player doesn't draw -------------------------------------
 // The engine keeps advancing while the image is scrolled away, but no frame is
 // fetched or painted until it can be seen again, and then only the current one.
-{
+await test("an off-screen player doesn't draw", () => {
   const far = document.createElement("img");
   document.body.appendChild(far);
   const farEngine = fakeEngine();
@@ -278,6 +286,4 @@ overlay2.destroy();
 
   overlay5.destroy();
   assert.equal(observer.disconnected, true, "the observer is let go on destroy");
-}
-
-console.log("overlay.test: OK");
+});

@@ -13,6 +13,7 @@
 // checked and so is each frame file the decoder rebuilds for the browser.
 
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { copyFrame, FakeImageBitmap, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 import apngasmApng from "../test/fixtures/apngasm-8x8.png";
@@ -109,17 +110,22 @@ async function check(name: string, bytes: Uint8Array, expected: Expected): Promi
 // ---- GIF ------------------------------------------------------------------
 // gifsicle -O3 writes frames 1-3 as 4×4 patches whose unchanged pixels are
 // transparent; ffmpeg does much the same, with a 256-colour global palette.
-await check("gifsicle", gifsicleGif, {
-  format: "GIF",
-  delays: [50, 100, 150, 200],
-  repeat: 2,
-  pixels: true,
+await test("gifsicle's GIF decodes to the drawn frames", async () => {
+  await check("gifsicle", gifsicleGif, {
+    format: "GIF",
+    delays: [50, 100, 150, 200],
+    repeat: 2,
+    pixels: true,
+  });
 });
-await check("ffmpeg GIF", ffmpegGif, {
-  format: "GIF",
-  delays: [100, 100, 100, 100],
-  repeat: Infinity,
-  pixels: true,
+
+await test("ffmpeg's GIF decodes to the drawn frames", async () => {
+  await check("ffmpeg GIF", ffmpegGif, {
+    format: "GIF",
+    delays: [100, 100, 100, 100],
+    repeat: Infinity,
+    pixels: true,
+  });
 });
 
 // ---- APNG -----------------------------------------------------------------
@@ -129,21 +135,26 @@ await check("ffmpeg GIF", ffmpegGif, {
 // that left the area black, which for an image with no alpha it may think it
 // does, but the spec clears it to transparent and so do browsers: Chromium
 // shows these holes in frames 2 and 3, checked when the fixture was made.
-await check("apngasm", apngasmApng, {
-  format: "APNG",
-  delays: [50, 100, 150, 200],
-  repeat: 2,
-  pixels: true,
+await test("apngasm's APNG decodes to the drawn frames", async () => {
+  await check("apngasm", apngasmApng, {
+    format: "APNG",
+    delays: [50, 100, 150, 200],
+    repeat: 2,
+    pixels: true,
+  });
 });
+
 const inBox = (x: number, y: number, left: number, size: number) =>
   x >= left && x < left + size && y >= left && y < left + size;
-await check("ffmpeg APNG", ffmpegApng, {
-  format: "APNG",
-  delays: [100, 100, 100, 100],
-  repeat: Infinity,
-  pixels: true,
-  cleared: (i, x, y) =>
-    (i >= 2 && inBox(x, y, 0, 4) && !(x === 7 && y === 0)) || (i === 3 && inBox(x, y, 4, 2)),
+await test("ffmpeg's APNG decodes to the drawn frames, with the disposed holes cleared", async () => {
+  await check("ffmpeg APNG", ffmpegApng, {
+    format: "APNG",
+    delays: [100, 100, 100, 100],
+    repeat: Infinity,
+    pixels: true,
+    cleared: (i, x, y) =>
+      (i >= 2 && inBox(x, y, 0, 4) && !(x === 7 && y === 0)) || (i === 3 && inBox(x, y, 4, 2)),
+  });
 });
 
 // ---- WebP -----------------------------------------------------------------
@@ -211,17 +222,20 @@ async function checkWebP(name: string, bytes: Uint8Array, expected: Expected): P
 
 // img2webp: lossless, then lossy with an alpha channel; both write frames 1-3
 // as patches, and in the lossy one some frames carry ALPH and some don't.
-await checkWebP("img2webp", img2webp, {
-  format: "WebP",
-  delays: [50, 100, 150, 200],
-  repeat: 2,
-  pixels: false,
-});
-await checkWebP("img2webp with alpha", img2webpAlpha, {
-  format: "WebP",
-  delays: [50, 100, 150, 200],
-  repeat: 2,
-  pixels: false,
+await test("img2webp's lossless WebP keeps its timing and frame files", async () => {
+  await checkWebP("img2webp", img2webp, {
+    format: "WebP",
+    delays: [50, 100, 150, 200],
+    repeat: 2,
+    pixels: false,
+  });
 });
 
-console.log("encoderFixtures.test: OK");
+await test("img2webp's lossy WebP with alpha keeps its timing and frame files", async () => {
+  await checkWebP("img2webp with alpha", img2webpAlpha, {
+    format: "WebP",
+    delays: [50, 100, 150, 200],
+    repeat: 2,
+    pixels: false,
+  });
+});

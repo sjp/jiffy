@@ -11,6 +11,7 @@
 // path in frameSource.test.ts.
 
 import assert from "node:assert/strict";
+import { test } from "node:test";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 import { gifFile } from "../test/gifEncoder.ts";
@@ -34,53 +35,52 @@ const { NotAnimatedError } = await import("./types.ts");
 const { DISPOSE_NONE, DISPOSE_PREVIOUS } = await import("./frameSource.ts");
 type StepShape = import("./frameSource.ts").StepShape;
 
-// ---- assertions ----------------------------------------------------------
-
-// The fixture (see ../test/gifFixture) is 2×1, black/white, swapped between two
-// frames, each with a 10-centisecond delay and no loop extension.
-const { frames, source, duration, repeat } = await decode(gifBytes());
-
-assert.equal(frames.length, 2, "frame count");
-assert.equal(source.frameCount, 2, "frame source frame count");
-assert.equal(source.width, 2, "frame source width");
-assert.equal(source.height, 1, "frame source height");
-
-// No NETSCAPE2.0 application extension → the GIF plays through once.
-assert.equal(repeat, 0, "GIF without a loop extension does not repeat");
-
-// 10 cs is 100 ms, which is above the short-delay rule.
-assert.equal(frames[0]!.delay, 100, "frame 0 delay (ms)");
-assert.equal(frames[1]!.delay, 100, "frame 1 delay (ms)");
-
-// End-of-frame cumulative convention: monotonically increasing.
-assert.equal(frames[0]!.time, 100, "frame 0 cumulative time");
-assert.equal(frames[1]!.time, 200, "frame 1 cumulative time");
-assert.ok(frames[1]!.time > frames[0]!.time, "time array is monotonic");
-
-// duration == final cumulative time.
-assert.equal(duration, 200, "duration");
-
-// Pixels: the GIF is 2×1 black/white, swapped between the two frames. Frame 0
-// is a keyframe (index 0 always is) and comes back directly; frame 1 has to be
-// recomposited from it — the two paths must agree with the source bytes.
 const black: [number, number, number, number] = [0, 0, 0, 255];
 const white: [number, number, number, number] = [255, 255, 255, 255];
 
-const frame0 = await copyFrame(source, 0);
-assert.deepEqual(pixelAt(frame0, 0, 0), black, "frame 0 left pixel is black");
-assert.deepEqual(pixelAt(frame0, 1, 0), white, "frame 0 right pixel is white");
+// The fixture (see ../test/gifFixture) is 2×1, black/white, swapped between two
+// frames, each with a 10-centisecond delay and no loop extension.
+await test("the fixture decodes to two frames with the right timing and pixels", async () => {
+  const { frames, source, duration, repeat } = await decode(gifBytes());
 
-const frame1 = await copyFrame(source, 1);
-assert.deepEqual(pixelAt(frame1, 0, 0), white, "frame 1 left pixel is white");
-assert.deepEqual(pixelAt(frame1, 1, 0), black, "frame 1 right pixel is black");
+  assert.equal(frames.length, 2, "frame count");
+  assert.equal(source.frameCount, 2, "frame source frame count");
+  assert.equal(source.width, 2, "frame source width");
+  assert.equal(source.height, 1, "frame source height");
 
-// Seeking back to a keyframe must not disturb the recomposited frame.
-const frame0Again = await copyFrame(source, 0);
-assert.deepEqual(pixelAt(frame0Again, 0, 0), black, "frame 0 still correct after a seek");
+  // No NETSCAPE2.0 application extension → the GIF plays through once.
+  assert.equal(repeat, 0, "GIF without a loop extension does not repeat");
 
-source.close();
+  // 10 cs is 100 ms, which is above the short-delay rule.
+  assert.equal(frames[0]!.delay, 100, "frame 0 delay (ms)");
+  assert.equal(frames[1]!.delay, 100, "frame 1 delay (ms)");
 
-// ---- the looping application extension -----------------------------------
+  // End-of-frame cumulative convention: monotonically increasing.
+  assert.equal(frames[0]!.time, 100, "frame 0 cumulative time");
+  assert.equal(frames[1]!.time, 200, "frame 1 cumulative time");
+  assert.ok(frames[1]!.time > frames[0]!.time, "time array is monotonic");
+
+  // duration == final cumulative time.
+  assert.equal(duration, 200, "duration");
+
+  // Pixels: the GIF is 2×1 black/white, swapped between the two frames. Frame 0
+  // is a keyframe (index 0 always is) and comes back directly; frame 1 has to be
+  // recomposited from it — the two paths must agree with the source bytes.
+  const frame0 = await copyFrame(source, 0);
+  assert.deepEqual(pixelAt(frame0, 0, 0), black, "frame 0 left pixel is black");
+  assert.deepEqual(pixelAt(frame0, 1, 0), white, "frame 0 right pixel is white");
+
+  const frame1 = await copyFrame(source, 1);
+  assert.deepEqual(pixelAt(frame1, 0, 0), white, "frame 1 left pixel is white");
+  assert.deepEqual(pixelAt(frame1, 1, 0), black, "frame 1 right pixel is black");
+
+  // Seeking back to a keyframe must not disturb the recomposited frame.
+  const frame0Again = await copyFrame(source, 0);
+  assert.deepEqual(pixelAt(frame0Again, 0, 0), black, "frame 0 still correct after a seek");
+
+  source.close();
+});
+
 // The extension after the GCT carries a 16-bit count: 0 is forever, N is N
 // repeats *after* the first play (N + 1 plays, the reading both engines
 // implement). `ANIMEXTS1.0` is the same extension under its other identifier.
@@ -107,31 +107,32 @@ const decodeLooping = async (id: string, count: number) => {
   return decode(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 };
 
-const looping = await decodeLooping("NETSCAPE2.0", 0);
-assert.equal(looping.frames.length, 2, "looping GIF still decodes 2 frames");
-assert.equal(looping.repeat, Infinity, "NETSCAPE2.0 count 0 → loops forever");
-looping.source.close();
+await test("the looping application extension sets the repeat count", async () => {
+  const looping = await decodeLooping("NETSCAPE2.0", 0);
+  assert.equal(looping.frames.length, 2, "looping GIF still decodes 2 frames");
+  assert.equal(looping.repeat, Infinity, "NETSCAPE2.0 count 0 → loops forever");
+  looping.source.close();
 
-// A finite count is carried through instead of being flattened to "it loops":
-// the browser plays such a GIF count + 1 times and then stops.
-const thrice = await decodeLooping("NETSCAPE2.0", 3);
-assert.equal(thrice.repeat, 3, "NETSCAPE2.0 count 3 → three repeats");
-thrice.source.close();
+  // A finite count is carried through instead of being flattened to "it loops":
+  // the browser plays such a GIF count + 1 times and then stops.
+  const thrice = await decodeLooping("NETSCAPE2.0", 3);
+  assert.equal(thrice.repeat, 3, "NETSCAPE2.0 count 3 → three repeats");
+  thrice.source.close();
 
-const netscapeOnce = await decodeLooping("NETSCAPE2.0", 1);
-assert.equal(netscapeOnce.repeat, 1, "NETSCAPE2.0 count 1 → one repeat, not forever");
-netscapeOnce.source.close();
+  const netscapeOnce = await decodeLooping("NETSCAPE2.0", 1);
+  assert.equal(netscapeOnce.repeat, 1, "NETSCAPE2.0 count 1 → one repeat, not forever");
+  netscapeOnce.source.close();
 
-const animexts = await decodeLooping("ANIMEXTS1.0", 0);
-assert.equal(animexts.repeat, Infinity, "ANIMEXTS1.0 is the same extension");
-animexts.source.close();
+  const animexts = await decodeLooping("ANIMEXTS1.0", 0);
+  assert.equal(animexts.repeat, Infinity, "ANIMEXTS1.0 is the same extension");
+  animexts.source.close();
+});
 
-// ---- the palette covers every index a pixel byte can name ----------------
 // A GIF's colour table may be shorter than the indices its pixels name (a
 // malformed file, or a local table smaller than its own maximum). Padding the
 // palette to the full 256 entries makes such a pixel opaque black with no
 // bounds check in the per-pixel expansion loop.
-{
+await test("the palette covers every index a pixel byte can name", async () => {
   const decoded = await decode(gifBytes());
   const patch = decoded.source.detach!().steps[0]!.patch;
   assert.equal(patch?.kind, "indexed", "GIF frames are indexed patches");
@@ -145,16 +146,15 @@ animexts.source.close();
     Array.from({ length: rgba.length - 8 }, (_, i) => (i % 4 === 3 ? 255 : 0)),
     "indices past the declared table are opaque black",
   );
-}
+});
 
-// ---- transparency, local tables and out-of-table indices, pixel by pixel --
 // Each frame's palette is built from its own colour table and transparent
 // index, and expanded one 32-bit store per pixel. Pin what that produces
 // against colours worked out by hand from the file: a transparent index shows
 // the frame underneath, a local table overrides the global one, an index past
 // a short table is opaque black, and frames sharing a table and transparent
 // index share one palette.
-{
+await test("transparency, local tables and out-of-table indices, pixel by pixel", async () => {
   const red = [255, 0, 0, 255];
   const green = [0, 255, 0, 255];
   const blue = [0, 0, 255, 255];
@@ -234,43 +234,44 @@ animexts.source.close();
   assert.notEqual(palettes[0], palettes[1], "a different transparent index, its own palette");
   assert.equal(palettes[1], palettes[2], "same table and transparent index share a palette");
   assert.equal(new Uint8Array(palettes[1]!.buffer)[4 + 3], 0, "the transparent entry is clear");
-}
+});
 
-// ---- the browser's short-delay rule --------------------------------------
 // Both engines show any frame declaring ≤10 ms for 100 ms (the historic GIF
 // workaround, applied to every animated format). A missing or nonsensical delay
 // lands on the same value rather than escaping as NaN.
-for (const [declared, expected] of [
-  [0, 100],
-  [1, 100],
-  [10, 100],
-  [11, 11],
-  [20, 20],
-  [100, 100],
-  [1000, 1000],
-] as const) {
-  assert.equal(normalizeDelay(declared), expected, `normalizeDelay(${declared})`);
-}
-for (const missing of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
-  assert.equal(normalizeDelay(missing), SHORT_DELAY_MS, `normalizeDelay(${String(missing)})`);
-}
+await test("normalizeDelay applies the browser's short-delay rule", () => {
+  for (const [declared, expected] of [
+    [0, 100],
+    [1, 100],
+    [10, 100],
+    [11, 11],
+    [20, 20],
+    [100, 100],
+    [1000, 1000],
+  ] as const) {
+    assert.equal(normalizeDelay(declared), expected, `normalizeDelay(${declared})`);
+  }
+  for (const missing of [undefined, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(normalizeDelay(missing), SHORT_DELAY_MS, `normalizeDelay(${String(missing)})`);
+  }
+});
 
-// ---- a GIF whose frames declare 1 centisecond ----------------------------
 // 1 cs is 10 ms; the browser plays it at 100 ms, so we must too, or the
 // overlay races 5× ahead of the <img> it replaced.
-const oneCentisecond = new Uint8Array(GIF);
-oneCentisecond[23] = 0x01; // GCE frame 0 delay byte: 10cs → 1cs
-oneCentisecond[46] = 0x01; // GCE frame 1 delay byte: 10cs → 1cs
-const fast = await decode(oneCentisecond.buffer.slice(0));
-assert.deepEqual(
-  fast.frames.map((f) => f.delay),
-  [100, 100],
-  "a 1cs declared delay plays at the browser's 100ms, not a 20ms floor",
-);
-assert.equal(fast.duration, 200, "duration follows the normalised delays");
-fast.source.close();
+await test("a GIF whose frames declare 1 centisecond plays at 100ms", async () => {
+  const oneCentisecond = new Uint8Array(GIF);
+  oneCentisecond[23] = 0x01; // GCE frame 0 delay byte: 10cs → 1cs
+  oneCentisecond[46] = 0x01; // GCE frame 1 delay byte: 10cs → 1cs
+  const fast = await decode(oneCentisecond.buffer.slice(0));
+  assert.deepEqual(
+    fast.frames.map((f) => f.delay),
+    [100, 100],
+    "a 1cs declared delay plays at the browser's 100ms, not a 20ms floor",
+  );
+  assert.equal(fast.duration, 200, "duration follows the normalised delays");
+  fast.source.close();
+});
 
-// ---- a GIF with no Graphic Control Extension -----------------------------
 // A GCE is optional: GIF87a has none, and GIF89a encoders omit it on frames
 // needing neither transparency nor a delay. The frame then has no `delay`,
 // `disposal` or `transparentIndex`, and a missing delay used to make every
@@ -287,111 +288,120 @@ const NO_GCE_GIF = new Uint8Array([
   0x3b,                                           // trailer
 ]);
 
-const noGce = await decode(NO_GCE_GIF.buffer.slice(0));
-assert.equal(noGce.frames.length, 2, "GCE-less GIF decodes both frames");
-assert.deepEqual(
-  noGce.frames.map((f) => f.delay),
-  [100, 100],
-  "an absent delay becomes the browser's 100ms",
-);
-assert.ok(
-  noGce.frames.every((f) => Number.isFinite(f.time)),
-  "every cumulative time is finite",
-);
-assert.equal(noGce.duration, 200, "duration is positive and finite");
+await test("a GIF with no Graphic Control Extension still decodes", async () => {
+  const noGce = await decode(NO_GCE_GIF.buffer.slice(0));
+  assert.equal(noGce.frames.length, 2, "GCE-less GIF decodes both frames");
+  assert.deepEqual(
+    noGce.frames.map((f) => f.delay),
+    [100, 100],
+    "an absent delay becomes the browser's 100ms",
+  );
+  assert.ok(
+    noGce.frames.every((f) => Number.isFinite(f.time)),
+    "every cumulative time is finite",
+  );
+  assert.equal(noGce.duration, 200, "duration is positive and finite");
 
-// The pixels still decode: an absent disposal method is method 0 (leave the
-// canvas alone), and an absent transparent index means no transparency.
-const noGce0 = await copyFrame(noGce.source, 0);
-assert.deepEqual(pixelAt(noGce0, 0, 0), black, "GCE-less frame 0 left pixel is black");
-const noGce1 = await copyFrame(noGce.source, 1);
-assert.deepEqual(pixelAt(noGce1, 0, 0), white, "GCE-less frame 1 left pixel is white");
-noGce.source.close();
+  // The pixels still decode: an absent disposal method is method 0 (leave the
+  // canvas alone), and an absent transparent index means no transparency.
+  const noGce0 = await copyFrame(noGce.source, 0);
+  assert.deepEqual(pixelAt(noGce0, 0, 0), black, "GCE-less frame 0 left pixel is black");
+  const noGce1 = await copyFrame(noGce.source, 1);
+  assert.deepEqual(pixelAt(noGce1, 0, 0), white, "GCE-less frame 1 left pixel is white");
+  noGce.source.close();
+});
 
-// ---- non-animated bytes throw a typed error ------------------------------
 // Bytes matching no animated sniffer and lacking a GIF signature must throw
 // NotAnimatedError (not parseGIF's opaque failure) so the content script can
 // say "Not an animated image" rather than a generic error.
-const notAnimated = new Uint8Array([0x89, 0x50, 0x4e, 0x47]); // a PNG signature, no APNG chunks
-await assert.rejects(
-  () => decode(notAnimated.buffer.slice(0)),
-  (err: unknown) => err instanceof NotAnimatedError,
-  "non-animated bytes throw NotAnimatedError",
-);
+await test("non-animated bytes throw a typed error", async () => {
+  const notAnimated = new Uint8Array([0x89, 0x50, 0x4e, 0x47]); // a PNG signature, no APNG chunks
+  await assert.rejects(
+    () => decode(notAnimated.buffer.slice(0)),
+    (err: unknown) => err instanceof NotAnimatedError,
+    "non-animated bytes throw NotAnimatedError",
+  );
+});
 
-// ---- a pre-aborted signal cancels the decode -----------------------------
 // The compositing loop checks the signal once per frame, so an already-aborted
 // signal bails on the first frame with a standard AbortError rather than
 // compositing the whole GIF.
-const aborted = new AbortController();
-aborted.abort();
-await assert.rejects(
-  () => decode(gifBytes(), aborted.signal),
-  (err: unknown) => err instanceof DOMException && err.name === "AbortError",
-  "an aborted signal rejects the decode with AbortError",
-);
+await test("a pre-aborted signal cancels the decode", async () => {
+  const aborted = new AbortController();
+  aborted.abort();
+  await assert.rejects(
+    () => decode(gifBytes(), aborted.signal),
+    (err: unknown) => err instanceof DOMException && err.name === "AbortError",
+    "an aborted signal rejects the decode with AbortError",
+  );
+});
 
-// ---- the ceiling adapts to the machine -----------------------------------
 // `navigator.deviceMemory` is Chromium-only, so the fallback has to be the
 // static default; where it is available the ceiling is a share of the reported
 // RAM, floored so a small machine can still play an ordinary animation and
 // capped so a large one doesn't go back to promising gigabytes.
-assert.equal(
-  computeMaxDecodeBytes(undefined),
-  DEFAULT_MAX_DECODE_BYTES,
-  "no deviceMemory (Firefox) falls back to the static default",
-);
-assert.equal(
-  computeMaxDecodeBytes(8),
-  DEFAULT_MAX_DECODE_BYTES,
-  "the largest deviceMemory the spec reports is capped at the static default",
-);
-assert.equal(
-  computeMaxDecodeBytes(4),
-  4 * 1024 ** 3 * 0.15,
-  "a mid-range machine gets its share of RAM",
-);
-assert.equal(
-  computeMaxDecodeBytes(0.25),
-  MIN_MAX_DECODE_BYTES,
-  "the smallest deviceMemory is floored, not shrunk to nothing",
-);
-const ceilings = [0.25, 0.5, 1, 2, 4, 8].map((gib) => computeMaxDecodeBytes(gib));
-assert.deepEqual(
-  ceilings,
-  ceilings.toSorted((a, b) => a - b),
-  "more RAM never means a smaller ceiling",
-);
-assert.ok(
-  MAX_DECODE_BYTES >= MIN_MAX_DECODE_BYTES && MAX_DECODE_BYTES <= DEFAULT_MAX_DECODE_BYTES,
-  "the resolved ceiling stays inside the floor/default band",
-);
+await test("the decode ceiling adapts to the machine", () => {
+  assert.equal(
+    computeMaxDecodeBytes(undefined),
+    DEFAULT_MAX_DECODE_BYTES,
+    "no deviceMemory (Firefox) falls back to the static default",
+  );
+  assert.equal(
+    computeMaxDecodeBytes(8),
+    DEFAULT_MAX_DECODE_BYTES,
+    "the largest deviceMemory the spec reports is capped at the static default",
+  );
+  assert.equal(
+    computeMaxDecodeBytes(4),
+    4 * 1024 ** 3 * 0.15,
+    "a mid-range machine gets its share of RAM",
+  );
+  assert.equal(
+    computeMaxDecodeBytes(0.25),
+    MIN_MAX_DECODE_BYTES,
+    "the smallest deviceMemory is floored, not shrunk to nothing",
+  );
+  const ceilings = [0.25, 0.5, 1, 2, 4, 8].map((gib) => computeMaxDecodeBytes(gib));
+  assert.deepEqual(
+    ceilings,
+    ceilings.toSorted((a, b) => a - b),
+    "more RAM never means a smaller ceiling",
+  );
+  assert.ok(
+    MAX_DECODE_BYTES >= MIN_MAX_DECODE_BYTES && MAX_DECODE_BYTES <= DEFAULT_MAX_DECODE_BYTES,
+    "the resolved ceiling stays inside the floor/default band",
+  );
+});
 
-// ---- decode budget rejects an oversized image ----------------------------
 // The budget is the bytes a decode will RETAIN — keyframe bitmaps plus the
 // patches between them — rather than 4 bytes per canvas pixel per frame. Tests
 // pass an explicit limit so they don't depend on the RAM of the machine running
 // them.
 const LIMIT = 1_000_000_000;
-assert.throws(
-  () => assertDecodeBudget(LIMIT + 1, LIMIT),
-  (err: unknown) => err instanceof DecodeBudgetError,
-  "an over-budget image throws DecodeBudgetError",
-);
-assert.doesNotThrow(() => assertDecodeBudget(LIMIT, LIMIT), "the ceiling itself passes");
+
+await test("the decode budget rejects an oversized image", () => {
+  assert.throws(
+    () => assertDecodeBudget(LIMIT + 1, LIMIT),
+    (err: unknown) => err instanceof DecodeBudgetError,
+    "an over-budget image throws DecodeBudgetError",
+  );
+  assert.doesNotThrow(() => assertDecodeBudget(LIMIT, LIMIT), "the ceiling itself passes");
+});
 
 // The size travels with the error so the toast can say why the image was
 // refused, rather than leaving the user to guess how far over it was.
-const budgetErr = (() => {
-  try {
-    assertDecodeBudget(1_800_000_000, LIMIT);
-  } catch (err) {
-    return err as DecodeBudgetError;
-  }
-  return undefined;
-})();
-assert.equal(budgetErr?.bytes, 1_800_000_000, "the error carries the estimated size");
-assert.match(budgetErr.message, /1\.8 GB/, "the message reports the size in human units");
+await test("the budget error carries the estimated size", () => {
+  const budgetErr = (() => {
+    try {
+      assertDecodeBudget(1_800_000_000, LIMIT);
+    } catch (err) {
+      return err as DecodeBudgetError;
+    }
+    return undefined;
+  })();
+  assert.equal(budgetErr?.bytes, 1_800_000_000, "the error carries the estimated size");
+  assert.match(budgetErr.message, /1\.8 GB/, "the message reports the size in human units");
+});
 
 // The estimate is built from the frames' own image descriptors, which parseGIF
 // hands over without decompressing anything, so an over-budget GIF is refused
@@ -422,24 +432,28 @@ const gifOf = (screen: number, count: number, w: number, h: number) => {
 };
 
 // 100 full-canvas 4000×4000 patches: 1.6 Gpx, ~1.6 GB of indexed pixels alone.
-await assert.rejects(
-  () => decode(gifOf(4000, 100, 4000, 4000)),
-  (err: unknown) => err instanceof DecodeBudgetError,
-  "an over-budget GIF is rejected before decompression",
-);
+await test("an over-budget GIF is rejected before decompression", async () => {
+  await assert.rejects(
+    () => decode(gifOf(4000, 100, 4000, 4000)),
+    (err: unknown) => err instanceof DecodeBudgetError,
+    "an over-budget GIF is rejected before decompression",
+  );
+});
 
 // Twice the block count over a large canvas, but as the small patches real GIFs
 // are made of. Costing each block at the logical screen instead put this at
 // 1.6 GB and refused it; the patches actually decompress to 400 bytes.
-const patched = await decode(gifOf(1000, 200, 2, 1));
-assert.equal(patched.frames.length, 200, "small patches on a large canvas are not refused");
+await test("small patches on a large canvas are not refused", async () => {
+  const patched = await decode(gifOf(1000, 200, 2, 1));
+  assert.equal(patched.frames.length, 200, "small patches on a large canvas are not refused");
+});
 
 // Each frame's LZW output is written straight into the buffer kept for it, so
 // the peak is what is retained, with no per-pixel transient on top. 300
 // full-canvas 1000×1000 frames retain ~0.4 GB of indexed pixels and keyframes;
 // costing a decompression transient for every frame at once put them at ~2.7 GB
 // and refused a GIF that fits.
-{
+await test("the peak is what is retained", () => {
   const rects = Array.from({ length: 300 }, (): StepShape => ({
     width: 1000,
     height: 1000,
@@ -451,12 +465,12 @@ assert.equal(patched.frames.length, 200, "small patches on a large canvas are no
     300 * 1000 * 1000 + keyframes * 4 * 1000 * 1000 + playbackOverheadBytes(1000, 1000),
     "the peak is what is retained, the player's cache and canvases included",
   );
-}
+});
 
 // A frame that reverts to the one before keeps a snapshot of its rect when it is
 // a keyframe, for the player's lifetime; the GIF's descriptors say which those
 // are before anything is decompressed.
-{
+await test("revert snapshots are costed", () => {
   const rects = Array.from({ length: 32 }, (): StepShape => ({
     width: 100,
     height: 100,
@@ -469,21 +483,23 @@ assert.equal(patched.frames.length, 200, "small patches on a large canvas are no
     3 * 100 * 100 * 4,
     "revert snapshots are costed",
   );
-}
+});
 
 // The player's frame cache and its canvases are full-size whatever the frames
 // are, so they are costed for every format: 8 cached frames plus the work,
 // staging and overlay canvases.
-assert.equal(playbackOverheadBytes(100, 50), 11 * 100 * 50 * 4, "cache plus three canvases");
+await test("the player's frame cache and canvases are costed for every format", () => {
+  assert.equal(playbackOverheadBytes(100, 50), 11 * 100 * 50 * 4, "cache plus three canvases");
+});
 
 // A GIF with only a couple of frames on a huge canvas retains almost nothing of
 // its own, but the player still holds a full cache of frames that size. Leaving
 // that out let a 2-frame 8000×8000 GIF (~0.26 GB of frames, ~3.1 GB to play)
 // through a budget it is well over.
-await assert.rejects(
-  () => decode(gifOf(8000, 2, 2, 1)),
-  (err: unknown) => err instanceof DecodeBudgetError,
-  "a large canvas is refused for what playing it costs, not just its frames",
-);
-
-console.log("decode.test: OK — %d frames, duration %dms", frames.length, duration);
+await test("a large canvas is refused for what playing it costs", async () => {
+  await assert.rejects(
+    () => decode(gifOf(8000, 2, 2, 1)),
+    (err: unknown) => err instanceof DecodeBudgetError,
+    "a large canvas is refused for what playing it costs, not just its frames",
+  );
+});
