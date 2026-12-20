@@ -1,6 +1,5 @@
 // Unit-test config. The app itself is built by esbuild (scripts/build.mjs);
 // Vite is only the test runner's transform pipeline here.
-import { globSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import type { Plugin } from "vite";
@@ -37,12 +36,6 @@ function rawImports(): Plugin {
   };
 }
 
-// While the suite moves over, files still on `node:test` belong to
-// scripts/test.mjs and are left out here.
-const notYetMoved = globSync("src/**/*.test.{ts,tsx}").filter(
-  (file) => !/from "vitest"/.test(readFileSync(file, "utf8")),
-);
-
 export default defineConfig({
   plugins: [rawImports()],
   // The Preact automatic runtime, set here to match scripts/build.mjs rather
@@ -50,7 +43,6 @@ export default defineConfig({
   oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
-    exclude: notYetMoved,
     environment: "node",
     setupFiles: ["src/test/quiet.ts"],
     // A passing test's console output is noise; a failing one's is evidence.

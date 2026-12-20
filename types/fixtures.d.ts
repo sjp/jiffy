@@ -1,5 +1,5 @@
-// Image fixtures are loaded as raw bytes (esbuild `binary` loader, test bundles
-// only — see scripts/test.mjs).
+// Image fixtures are loaded as raw bytes (tests only — see the plugin in
+// vitest.config.ts).
 declare module "*.gif" {
   const bytes: Uint8Array;
   export default bytes;

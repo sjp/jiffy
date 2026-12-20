@@ -41,7 +41,7 @@
      Following the reference gets them their real config. */
   "references": [{ "path": "./tsconfig.test.json" }],
   "include": ["src", "types"],
-  /* Test files + test helpers run under the esbuild test runner (Node globals,
-     jsdom, no @types); keep them out of the browser-targeted typecheck. */
+  /* Test files + test helpers run under Vitest (Node globals, jsdom, no
+     @types); keep them out of the browser-targeted typecheck. */
   "exclude": ["**/*.test.ts", "**/*.test.tsx", "src/test/**"]
 }

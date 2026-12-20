@@ -24,7 +24,7 @@
     /* ES2023 for `findLast`, which the tests use to pick a host out of the DOM. */
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     /* Off here only: the flag exists so the shipped source stays strippable by
-       Node's own type erasure, and the tests are bundled by esbuild instead. It
+       Node's own type erasure, and the tests are transformed by Vite instead. It
        buys the fakes their parameter properties. */
     "erasableSyntaxOnly": false
   },
