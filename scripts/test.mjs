@@ -32,7 +32,7 @@
 //   npm test -- --test-name-pattern="scrubber"   # only the cases that match
 
 import { spawn } from "node:child_process";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +49,9 @@ function findTests(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) found.push(...findTests(full));
-    else if (/\.test\.tsx?$/.test(entry.name)) found.push(full);
+    // A file that imports from "vitest" has moved to Vitest, which runs it.
+    else if (/\.test\.tsx?$/.test(entry.name) && !/from "vitest"/.test(readFileSync(full, "utf8")))
+      found.push(full);
   }
   return found;
 }

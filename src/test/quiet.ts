@@ -1,5 +1,5 @@
-// Injected into every bundled test file by scripts/test.mjs (esbuild `inject`),
-// so it applies to the whole suite without each test having to opt in.
+// A Vitest setup file (`setupFiles` in vitest.config.ts): it runs before every
+// test file, so it applies to the whole suite without each test having to opt in.
 //
 // Jiffy uses `console.debug` for the reasons behind an expected outcome — a
 // direct fetch that CORS refused, a player bundle that wouldn't load, a frame
