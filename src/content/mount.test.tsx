@@ -90,9 +90,17 @@ const press = (el: Element, key: string, shiftKey = false): void => {
   }
 
   const grip = shadow.querySelector(".grip")!;
+  // pointerId 1 is the mouse, the one pointer jsdom treats as active — any other
+  // id makes the grip's setPointerCapture throw NotFoundError, as a browser would.
   const at = (type: string, x: number, y: number): void => {
     grip.dispatchEvent(
-      new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true }),
+      new window.PointerEvent(type, {
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true,
+      }),
     );
   };
   /** One complete drag by (dx, dy) from the origin. */
@@ -158,9 +166,17 @@ const press = (el: Element, key: string, shiftKey = false): void => {
     configurable: true,
   });
 
+  // pointerId 1 is the mouse, the one pointer jsdom treats as active — any other
+  // id makes the grip's setPointerCapture throw NotFoundError, as a browser would.
   const at = (type: string, x: number, y: number): void => {
     grip.dispatchEvent(
-      new window.MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true }),
+      new window.PointerEvent(type, {
+        pointerId: 1,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true,
+      }),
     );
   };
   const drag = (dx: number, dy: number): void => {
