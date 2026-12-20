@@ -14,20 +14,20 @@ import { defineConfig } from "vitest/config";
  * would treat the first as a stylesheet to apply and the second as an asset URL.
  */
 function rawImports(): Plugin {
-  // Resolved ids get this suffix so they no longer end in `.css`: Vite's and
-  // Vitest's own CSS handling key on the extension, and would replace the module.
-  const suffix = ".jiffy-raw.js";
+  // A virtual id (Vite's `\0` convention) keeps the file out of Vite's and
+  // Vitest's own CSS and asset handling, which key on the extension.
+  const prefix = "\0jiffy-raw:";
   return {
     name: "jiffy:raw-imports",
     enforce: "pre",
     async resolveId(source, importer) {
       if (!/\.(?:css|gif|png|webp)$/.test(source)) return null;
       const resolved = await this.resolve(source, importer, { skipSelf: true });
-      return resolved ? resolved.id + suffix : null;
+      return resolved ? prefix + resolved.id : null;
     },
     async load(id) {
-      if (!id.endsWith(suffix)) return null;
-      const file = id.slice(0, -suffix.length);
+      if (!id.startsWith(prefix)) return null;
+      const file = id.slice(prefix.length);
       if (file.endsWith(".css")) {
         return `export default ${JSON.stringify(await readFile(file, "utf8"))};`;
       }
