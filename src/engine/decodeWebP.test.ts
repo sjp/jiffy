@@ -12,7 +12,8 @@
 // needs a browser and is verified manually.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { beforeAll, describe, test } from "vitest";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 
@@ -73,12 +74,12 @@ const buildWebP = (chunks: number[][]): Uint8Array => {
 };
 // ---- isAnimatedWebP -------------------------------------------------------
 
-await test("a buffer too short for the header is not an animated WebP", () => {
+test("a buffer too short for the header is not an animated WebP", () => {
   assert.equal(isAnimatedWebP(new ArrayBuffer(0)), false, "empty buffer");
   assert.equal(isAnimatedWebP(new ArrayBuffer(20)), false, "too short (< 21)");
 });
 
-await test("a container that isn't RIFF is not an animated WebP", () => {
+test("a container that isn't RIFF is not an animated WebP", () => {
   // Right length but not a RIFF container.
   const notRiff = cat([
     fourCC("XXXX"),
@@ -89,7 +90,7 @@ await test("a container that isn't RIFF is not an animated WebP", () => {
   assert.equal(isAnimatedWebP(ab(notRiff)), false, "not RIFF");
 });
 
-await test("a RIFF that isn't WEBP is not an animated WebP", () => {
+test("a RIFF that isn't WEBP is not an animated WebP", () => {
   // RIFF but not WEBP.
   const notWebp = cat([
     fourCC("RIFF"),
@@ -100,7 +101,7 @@ await test("a RIFF that isn't WEBP is not an animated WebP", () => {
   assert.equal(isAnimatedWebP(ab(notWebp)), false, "not WEBP");
 });
 
-await test("a WEBP whose first chunk isn't VP8X is not an animated WebP", () => {
+test("a WEBP whose first chunk isn't VP8X is not an animated WebP", () => {
   // RIFF/WEBP but the first chunk isn't VP8X.
   const noVp8x = buildWebP([
     chunk(
@@ -111,13 +112,13 @@ await test("a WEBP whose first chunk isn't VP8X is not an animated WebP", () => 
   assert.equal(isAnimatedWebP(ab(noVp8x)), false, "no VP8X chunk");
 });
 
-await test("a VP8X without the animation flag is not an animated WebP", () => {
+test("a VP8X without the animation flag is not an animated WebP", () => {
   // VP8X present but the animation flag (bit 1) is clear → a still extended WebP.
   const stillExtended = buildWebP([chunk("VP8X", vp8x(4, 4, false))]);
   assert.equal(isAnimatedWebP(ab(stillExtended)), false, "VP8X without the animation flag");
 });
 
-await test("a full animated WebP is an animated WebP", () => {
+test("a full animated WebP is an animated WebP", () => {
   // A full animated WebP → true.
   const animated = buildWebP([
     chunk("VP8X", vp8x(4, 4, true)),
@@ -137,22 +138,29 @@ const file = buildWebP([
 ]);
 
 // Each case reads the one decode made here, and the last closes its source.
-await test("decodeWebP reads the frames and timing of a 2-frame WebP", async (t) => {
-  const { frames, source, duration, repeat } = await decodeWebP(ab(file));
+describe("decodeWebP reads the frames and timing of a 2-frame WebP", () => {
+  type Decoded = Awaited<ReturnType<typeof decodeWebP>>;
+  let frames: Decoded["frames"];
+  let source: Decoded["source"];
+  let duration: Decoded["duration"];
+  let repeat: Decoded["repeat"];
+  beforeAll(async () => {
+    ({ frames, source, duration, repeat } = await decodeWebP(ab(file)));
+  });
 
-  await t.test("the frame count and size come from the file", () => {
+  test("the frame count and size come from the file", () => {
     assert.equal(frames.length, 2, "frame count");
     assert.equal(source.frameCount, 2, "frame source frame count");
     assert.equal(source.width, 4, "frame source width from VP8X");
     assert.equal(source.height, 4, "frame source height from VP8X");
   });
 
-  await t.test("loop count 0 (infinite) → repeats forever", () => {
+  test("loop count 0 (infinite) → repeats forever", () => {
     // ANIM loop count is 0 (infinite) → repeats forever.
     assert.equal(repeat, Infinity, "loop count 0 (infinite) → repeats forever");
   });
 
-  await t.test("the ANIM loop count is one more than the repeat count", async () => {
+  test("the ANIM loop count is one more than the repeat count", async () => {
     // The ANIM count is a number of plays, so it is one more than the repeat count:
     // exactly 1 means play once and never repeat.
     const withLoopCount = (count: number) =>
@@ -171,23 +179,23 @@ await test("decodeWebP reads the frames and timing of a 2-frame WebP", async (t)
     thrice.source.close();
   });
 
-  await t.test("a short delay is normalised and a normal one left alone", () => {
+  test("a short delay is normalised and a normal one left alone", () => {
     assert.equal(frames[0]!.delay, 100, "frame 0 delay (10ms → the browser's 100ms)");
     assert.equal(frames[1]!.delay, 100, "frame 1 delay (100ms, left alone)");
   });
 
-  await t.test("frame times are cumulative and monotonic", () => {
+  test("frame times are cumulative and monotonic", () => {
     // End-of-frame cumulative convention: monotonically increasing.
     assert.equal(frames[0]!.time, 100, "frame 0 cumulative time");
     assert.equal(frames[1]!.time, 200, "frame 1 cumulative time");
     assert.ok(frames[1]!.time > frames[0]!.time, "time array is monotonic");
   });
 
-  await t.test("total duration == final cumulative time", () => {
+  test("total duration == final cumulative time", () => {
     assert.equal(duration, 200, "total duration == final cumulative time");
   });
 
-  await t.test("frame 0 is a resident keyframe and frame 1 is recomposited on demand", async () => {
+  test("frame 0 is a resident keyframe and frame 1 is recomposited on demand", async () => {
     // Frame 0 is always a keyframe, so it comes back without recompositing; frame 1
     // is replayed from it on demand.
     assert.ok(
@@ -197,7 +205,7 @@ await test("decodeWebP reads the frames and timing of a 2-frame WebP", async (t)
     assert.ok(await source.withBitmap(1, () => true), "frame 1 is recomposited on demand");
   });
 
-  await t.test("the ANIM background colour is ignored", async () => {
+  test("the ANIM background colour is ignored", async () => {
     // Browsers ignore it (the container spec tells them to) and show the page
     // through transparent pixels; painting it would put an opaque white box behind
     // every transparent animation. The shimmed frame blobs decode to nothing, so
@@ -216,7 +224,7 @@ await test("decodeWebP reads the frames and timing of a 2-frame WebP", async (t)
     }
   });
 
-  await t.test("a closed source hands out nothing", async () => {
+  test("a closed source hands out nothing", async () => {
     source.close();
     await assert.rejects(
       async () => source.withBitmap(1, () => {}),
@@ -226,7 +234,7 @@ await test("decodeWebP reads the frames and timing of a 2-frame WebP", async (t)
   });
 });
 
-await test("a WEBP with no frames is rejected", async () => {
+test("a WEBP with no frames is rejected", async () => {
   await assert.rejects(
     () => decodeWebP(ab(cat([fourCC("RIFF"), u32le(0), fourCC("WEBP")]))),
     /missing VP8X|no ANMF/,
@@ -234,7 +242,7 @@ await test("a WEBP with no frames is rejected", async () => {
   );
 });
 
-await test("truncated and malformed files keep the frames they have", async () => {
+test("truncated and malformed files keep the frames they have", async () => {
   // Browsers play whatever frames a cut-off or slightly broken WebP still holds,
   // so the decoder has to as well, rather than throwing over the damaged tail or
   // handing on a frame sliced short.
@@ -278,7 +286,7 @@ await test("truncated and malformed files keep the frames they have", async () =
   skipped.source.close();
 });
 
-await test("an aborted signal rejects the WebP decode with AbortError", async () => {
+test("an aborted signal rejects the WebP decode with AbortError", async () => {
   const abortedWebP = new AbortController();
   abortedWebP.abort();
   await assert.rejects(

@@ -8,7 +8,8 @@
 // pixel decode needs a browser with WebCodecs (verified manually).
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { beforeAll, describe, test } from "vitest";
 
 import { installFakeCanvas } from "../test/fakeCanvas.ts";
 
@@ -48,7 +49,7 @@ const ab = (u: Uint8Array): ArrayBuffer =>
 // The animated AVIF every decode below starts from.
 const avisMajor = box("ftyp", enc.encode("avis"), u32(0), enc.encode("avif"), enc.encode("mif1"));
 
-await test("isAnimatedAvif reads the ftyp brands", () => {
+test("isAnimatedAvif reads the ftyp brands", () => {
   assert.equal(isAnimatedAvif(new ArrayBuffer(0)), false, "empty buffer");
   assert.equal(isAnimatedAvif(new ArrayBuffer(8)), false, "too short");
   assert.equal(isAnimatedAvif(ab(box("moov", u32(0), u32(0)))), false, "no ftyp");
@@ -72,7 +73,7 @@ await test("isAnimatedAvif reads the ftyp brands", () => {
 // A browser with no ImageDecoder (one that ships without it or has it turned
 // off) can't play this file at all — a distinct outcome from a decode that
 // failed, so the toast can name the format instead of blaming the image.
-await test("a missing ImageDecoder throws UnsupportedFormatError", async () => {
+test("a missing ImageDecoder throws UnsupportedFormatError", async () => {
   delete g.ImageDecoder;
   assert.equal(canDecodeAvif(), false, "no ImageDecoder → cannot decode");
   await assert.rejects(
@@ -125,16 +126,24 @@ class FakeImageDecoder {
     closed = true;
   }
 }
-g.ImageDecoder = FakeImageDecoder;
 
 // The frame-source checks re-use the decode the bookkeeping checks made.
-await test("decodeAvif with a mock ImageDecoder", async (t) => {
-  assert.equal(canDecodeAvif(), true, "ImageDecoder present → can decode");
+describe("decodeAvif with a mock ImageDecoder", () => {
+  type Decoded = Awaited<ReturnType<typeof decodeAvif>>;
+  let format: Decoded["format"];
+  let frames: Decoded["frames"];
+  let source: Decoded["source"];
+  let duration: Decoded["duration"];
+  let repeat: Decoded["repeat"];
+  beforeAll(async () => {
+    g.ImageDecoder = FakeImageDecoder;
+    assert.equal(canDecodeAvif(), true, "ImageDecoder present → can decode");
 
-  const { format, frames, source, duration, repeat } = await decodeAvif(ab(avisMajor));
+    ({ format, frames, source, duration, repeat } = await decodeAvif(ab(avisMajor)));
+  });
 
   // 3 frames, each duration 100000µs = 100ms → cumulative 100/200/300.
-  await t.test("the bookkeeping counts and times every frame", () => {
+  test("the bookkeeping counts and times every frame", () => {
     assert.equal(format, "AVIF", "names its format for the readout");
 
     assert.equal(frames.length, 3, "frame count");
@@ -156,7 +165,7 @@ await test("decodeAvif with a mock ImageDecoder", async (t) => {
     assert.equal(source.height, 4, "frame source height from the first decoded frame");
   });
 
-  await t.test("the frame source re-decodes by index", async () => {
+  test("the frame source re-decodes by index", async () => {
     // AVIF frames are inter-coded, so they can't be replayed from patches; the
     // source keeps the decoder alive and asks it again, caching recent results.
     assert.ok(!closed, "the decoder stays open for the frame source");
@@ -191,7 +200,7 @@ await test("decodeAvif with a mock ImageDecoder", async (t) => {
   });
 });
 
-await test("a pre-aborted signal cancels the decode", async () => {
+test("a pre-aborted signal cancels the decode", async () => {
   const abortedAvif = new AbortController();
   abortedAvif.abort();
   await assert.rejects(
@@ -203,7 +212,7 @@ await test("a pre-aborted signal cancels the decode", async () => {
 
 // Nothing takes ownership when we never reach the frame source, so decodeAvif
 // must close the decoder itself rather than leaking it.
-await test("a failed decode closes the decoder", async () => {
+test("a failed decode closes the decoder", async () => {
   closed = false;
   class NoTrackDecoder extends FakeImageDecoder {
     override tracks = { ready: Promise.resolve(), selectedTrack: null };
@@ -220,7 +229,7 @@ await test("a failed decode closes the decoder", async () => {
 // `ImageTrack.repetitionCount` counts repetitions the way DecodeResult does — 0
 // plays once, N repeats N times, Infinity loops forever — so it passes straight
 // through, and a one-shot AVIF starts with looping off like a one-shot GIF.
-await test("the loop count comes from the track", async () => {
+test("the loop count comes from the track", async () => {
   try {
     class OnceDecoder extends FakeImageDecoder {
       override tracks = {
@@ -295,7 +304,7 @@ const timedAvif = (timescale: number, runs: Array<[number, number]>): ArrayBuffe
     ]),
   );
 
-await test("the timeline is read from the container's sample table", async () => {
+test("the timeline is read from the container's sample table", async () => {
   decodedIndexes.length = 0;
   const timed = await decodeAvif(
     timedAvif(1000, [
@@ -322,7 +331,7 @@ await test("the timeline is read from the container's sample table", async () =>
 
 // A timescale that doesn't divide into whole milliseconds (30000/1001 — NTSC
 // rates are common in AVIF sequences) keeps its fraction rather than drifting.
-await test("a fractional frame delay is kept as it is", async () => {
+test("a fractional frame delay is kept as it is", async () => {
   decodedIndexes.length = 0;
   const ntsc = await decodeAvif(timedAvif(30000, [[3, 1001]]));
   assert.ok(
@@ -334,7 +343,7 @@ await test("a fractional frame delay is kept as it is", async () => {
 
 // A sample count that disagrees with the decoder means we read the wrong track,
 // or misread it — fall back to the decode pass rather than trust it.
-await test("a sample-count mismatch falls back to decoding", async () => {
+test("a sample-count mismatch falls back to decoding", async () => {
   decodedIndexes.length = 0;
   const mismatched = await decodeAvif(timedAvif(1000, [[5, 40]]));
   assert.deepEqual(decodedIndexes, [0, 1, 2], "a sample-count mismatch falls back to decoding");
@@ -350,7 +359,7 @@ await test("a sample-count mismatch falls back to decoding", async () => {
 // AVIF is the one format whose delays can come from two places, so both have to
 // go through normalizeDelay or the same file plays at two different speeds
 // depending on whether its sample table could be read.
-await test("a container delay of 5ms plays at the browser's 100ms", async () => {
+test("a container delay of 5ms plays at the browser's 100ms", async () => {
   decodedIndexes.length = 0;
   // 5/1000 s = 5 ms, declared by the container.
   const brisk = await decodeAvif(timedAvif(1000, [[3, 5]]));
@@ -366,7 +375,7 @@ await test("a container delay of 5ms plays at the browser's 100ms", async () => 
 
 // The same, from the decode pass: no container timing, and the decoder reports
 // a 5 ms duration per frame.
-await test("a decoder-reported 5ms plays at the browser's 100ms too", async () => {
+test("a decoder-reported 5ms plays at the browser's 100ms too", async () => {
   decodedIndexes.length = 0;
   frameDurationUs = 5_000;
   try {
@@ -386,7 +395,7 @@ await test("a decoder-reported 5ms plays at the browser's 100ms too", async () =
 // A sequence whose samples declare no duration at all: WebCodecs reports null,
 // which must land on the same 100 ms rather than escaping as NaN into the
 // cumulative times.
-await test("an absent duration becomes the browser's 100ms", async () => {
+test("an absent duration becomes the browser's 100ms", async () => {
   decodedIndexes.length = 0;
   frameDurationUs = null;
   try {

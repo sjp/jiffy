@@ -11,7 +11,8 @@
 // correctness requires a real browser and is verified manually.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { beforeAll, describe, test } from "vitest";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 
@@ -89,7 +90,7 @@ const IDAT_1 = [
   0x00, // CRC (fake)
 ];
 
-await test("isAnimatedPng reads the signature and acTL", () => {
+test("isAnimatedPng reads the signature and acTL", () => {
   // Too short
   assert.equal(isAnimatedPng(new ArrayBuffer(0)), false, "empty buffer");
   assert.equal(isAnimatedPng(new Uint8Array([0x89]).buffer), false, "too short");
@@ -164,12 +165,19 @@ const APNG = new Uint8Array([
 ]);
 
 // The cases share one decode, and the last one closes its source.
-await test("decodeApng with a hand-built 2-frame APNG", async (t) => {
-  const { frames, source, duration, repeat } = await decodeApng(
-    APNG.buffer.slice(APNG.byteOffset, APNG.byteOffset + APNG.byteLength),
-  );
+describe("decodeApng with a hand-built 2-frame APNG", () => {
+  type Decoded = Awaited<ReturnType<typeof decodeApng>>;
+  let frames: Decoded["frames"];
+  let source: Decoded["source"];
+  let duration: Decoded["duration"];
+  let repeat: Decoded["repeat"];
+  beforeAll(async () => {
+    ({ frames, source, duration, repeat } = await decodeApng(
+      APNG.buffer.slice(APNG.byteOffset, APNG.byteOffset + APNG.byteLength),
+    ));
+  });
 
-  await t.test("the bookkeeping counts and times both frames", async () => {
+  test("the bookkeeping counts and times both frames", async () => {
     assert.equal(frames.length, 2, "frame count");
     assert.equal(source.frameCount, 2, "frame source frame count");
     assert.equal(source.width, 2, "frame source width from IHDR");
@@ -200,7 +208,7 @@ await test("decodeApng with a hand-built 2-frame APNG", async (t) => {
   // PNG defines bKGD as a suggestion for viewers with no background of their own;
   // browsers have one and let the page show through instead. The shimmed frame
   // blobs decode to nothing, so the canvas must stay transparent black.
-  await t.test("the bKGD colour is ignored", async () => {
+  test("the bKGD colour is ignored", async () => {
     for (const index of [0, 1]) {
       const bitmap = await copyFrame(source, index);
       for (let y = 0; y < 2; y++) {
@@ -215,7 +223,7 @@ await test("decodeApng with a hand-built 2-frame APNG", async (t) => {
     }
   });
 
-  await t.test("a closed source hands out nothing", async () => {
+  test("a closed source hands out nothing", async () => {
     source.close();
     await assert.rejects(
       async () => source.withBitmap(1, () => {}),
@@ -244,7 +252,7 @@ const withDelay = (num: number, den: number): ArrayBuffer => {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 };
 
-await test("fcTL delays follow the browser's rules", async () => {
+test("fcTL delays follow the browser's rules", async () => {
   const hundredth = await decodeApng(withDelay(1, 0));
   assert.deepEqual(
     hundredth.frames.map((f) => f.delay),
@@ -272,7 +280,7 @@ await test("fcTL delays follow the browser's rules", async () => {
 // pixels decode — gamma, chromaticities, ICC profile, rendering intent — have to
 // be repeated in it. Dropping them is what made a tagged APNG render in slightly
 // different colours under Jiffy than as the page's own <img>.
-await test("colour-management chunks travel into every frame", async () => {
+test("colour-management chunks travel into every frame", async () => {
   // Whole chunks, as they'd sit in the file (the CRCs are never checked here).
   const chunk = (type: string, data: number[]) => [
     (data.length >> 24) & 0xff,
@@ -331,7 +339,7 @@ await test("colour-management chunks travel into every frame", async () => {
 
 // Browsers play whatever frames a cut-off or slightly broken APNG still holds,
 // so the decoder has to as well, rather than throwing over the damaged tail.
-await test("truncated and malformed files keep the frames they have", async () => {
+test("truncated and malformed files keep the frames they have", async () => {
   const toBuffer = (bytes: Uint8Array): ArrayBuffer =>
     bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 
@@ -393,7 +401,7 @@ await test("truncated and malformed files keep the frames they have", async () =
   empty.source.close();
 });
 
-await test("a pre-aborted signal cancels the decode", async () => {
+test("a pre-aborted signal cancels the decode", async () => {
   const abortedApng = new AbortController();
   abortedApng.abort();
   await assert.rejects(

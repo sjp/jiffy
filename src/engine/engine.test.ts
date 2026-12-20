@@ -4,7 +4,8 @@
 // deterministically with a fake clock — no real requestAnimationFrame needed.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { describe, test } from "vitest";
 
 import { createEngine } from "./engine.ts";
 
@@ -42,9 +43,8 @@ const log: unknown[] = [];
 const unsubscribe = engine.subscribe((s) => log.push(s));
 
 // Each case builds on the state the one before it left the shared engine in.
-// (`st`, not `t`: `t` is the fake clock's time.)
-await test("the shared engine plays, pauses, steps and seeks", async (st) => {
-  await st.test("it starts paused on frame 0 with the defaults", () => {
+describe("the shared engine plays, pauses, steps and seeks", () => {
+  test("it starts paused on frame 0 with the defaults", () => {
     assert.deepEqual(engine.state, {
       playing: false,
       index: 0,
@@ -59,7 +59,7 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
     });
   });
 
-  await st.test("playback advances across frame boundaries and loops", () => {
+  test("playback advances across frame boundaries and loops", () => {
     t = 0;
     engine.play();
     assert.equal(engine.state.playing, true, "playing after play()");
@@ -78,7 +78,7 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
     assert.equal(log.length, 3, "one notify per state change, not per tick");
   });
 
-  await st.test("pause halts advancement", () => {
+  test("pause halts advancement", () => {
     engine.pause();
     assert.equal(engine.state.playing, false, "paused");
     const afterPause = log.length;
@@ -86,7 +86,7 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
     assert.equal(log.length, afterPause, "no notifications after pause");
   });
 
-  await st.test("step clamps at both ends", () => {
+  test("step clamps at both ends", () => {
     engine.seekToIndex(0);
     engine.step(1);
     assert.equal(engine.state.index, 1, "step +1 → frame 1");
@@ -99,7 +99,7 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
     assert.equal(engine.state.index, 0, "step -1 clamps at first frame");
   });
 
-  await st.test("seekToTime maps time to index and clamps out-of-range", () => {
+  test("seekToTime maps time to index and clamps out-of-range", () => {
     engine.seekToTime(150);
     assert.equal(engine.state.index, 1, "seekToTime(150) → frame 1");
     assert.equal(engine.state.currentTime, 150, "currentTime is continuous");
@@ -111,14 +111,14 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
     assert.equal(engine.state.currentTime, 0, "clamped to 0");
   });
 
-  await st.test("seekToIndex clamps", () => {
+  test("seekToIndex clamps", () => {
     engine.seekToIndex(99);
     assert.equal(engine.state.index, 1, "seekToIndex past end clamps");
     engine.seekToIndex(-1);
     assert.equal(engine.state.index, 0, "seekToIndex below 0 clamps");
   });
 
-  await st.test("play() while on the last frame restarts from 0", () => {
+  test("play() while on the last frame restarts from 0", () => {
     engine.seekToIndex(1);
     t = 1000;
     engine.play();
@@ -127,7 +127,7 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
     engine.pause();
   });
 
-  await st.test("unsubscribe stops the callbacks", () => {
+  test("unsubscribe stops the callbacks", () => {
     const before = log.length;
     unsubscribe();
     engine.play();
@@ -136,7 +136,7 @@ await test("the shared engine plays, pauses, steps and seeks", async (st) => {
   });
 });
 
-await test("loop off parks on the last frame at the end instead of wrapping", () => {
+test("loop off parks on the last frame at the end instead of wrapping", () => {
   const once = createEngine(frames, 200, clock);
   assert.equal(once.state.loop, true, "loops by default");
   once.setLoop(false);
@@ -163,8 +163,8 @@ await test("loop off parks on the last frame at the end instead of wrapping", ()
 // engine counts wraps and stops, instead of treating any count as "forever".
 const twice = createEngine(frames, 200, clock);
 // Each case builds on the repeat budget the one before it left.
-await test("a finite repeat count parks after the last declared pass", async (st) => {
-  await st.test("the declared passes play, then it parks", () => {
+describe("a finite repeat count parks after the last declared pass", () => {
+  test("the declared passes play, then it parks", () => {
     twice.setRepeat(1); // one repeat = two plays
     assert.equal(twice.state.loop, true, "a repeating image reads as looping");
     assert.equal(twice.state.repeat, 1, "the declared count is visible in state");
@@ -180,7 +180,7 @@ await test("a finite repeat count parks after the last declared pass", async (st
     assert.equal(twice.state.index, 1, "parks on the last frame");
   });
 
-  await st.test("the play button replays the whole thing, budget and all", () => {
+  test("the play button replays the whole thing, budget and all", () => {
     t = 500;
     twice.play();
     assert.equal(twice.state.repeat, 1, "replaying refills the repeat budget");
@@ -190,7 +190,7 @@ await test("a finite repeat count parks after the last declared pass", async (st
   // The Loop toggle is an override, not a mirror of the count. Its default is
   // read back from `loop`, so applySettings re-asserting `true` on an unrelated
   // change must leave a finite count alone...
-  await st.test("the Loop toggle overrides the count only when turned off and on again", () => {
+  test("the Loop toggle overrides the count only when turned off and on again", () => {
     twice.setLoop(true);
     assert.equal(twice.state.repeat, 1, "setLoop(true) on a repeating image is a no-op");
     // ...but turning it off and on again is a deliberate override: play forever.
@@ -202,7 +202,7 @@ await test("a finite repeat count parks after the last declared pass", async (st
   });
 });
 
-await test("a one-shot image (repeat 0) parks at the end", () => {
+test("a one-shot image (repeat 0) parks at the end", () => {
   const declaredOnce = createEngine(frames, 200, clock);
   declaredOnce.setRepeat(0);
   assert.equal(declaredOnce.state.loop, false, "repeat 0 reads as not looping");
@@ -217,7 +217,7 @@ await test("a one-shot image (repeat 0) parks at the end", () => {
 // or the longest frame delay), so playback picks up where it left off and
 // spends at most one repeat, rather than landing somewhere arbitrary with the
 // repeats that the gap covered never counted.
-await test("a long gap between ticks resumes instead of skipping ahead", () => {
+test("a long gap between ticks resumes instead of skipping ahead", () => {
   const resumed = createEngine(frames, 200, clock);
   resumed.setRepeat(2);
   t = 0;
@@ -232,7 +232,7 @@ await test("a long gap between ticks resumes instead of skipping ahead", () => {
 
 // The cap never cuts a normal tick short: a frame longer than 250ms still
 // advances by its full delay in one tick.
-await test("the cap never cuts a normal tick short", () => {
+test("the cap never cuts a normal tick short", () => {
   const slowFrames = createEngine(
     [
       { time: 1000, delay: 1000 },
@@ -253,8 +253,8 @@ await test("the cap never cuts a normal tick short", () => {
 // straight across frame 0 into frame 1.
 const fast = createEngine(frames, 200, clock);
 // The second case reads the speed the first one set.
-await test("speed scales how fast the clock advances", async (st) => {
-  await st.test("at 2× a tick moves the position twice as far", () => {
+describe("speed scales how fast the clock advances", () => {
+  test("at 2× a tick moves the position twice as far", () => {
     assert.equal(fast.state.speed, 1, "speed defaults to 1");
     fast.setSpeed(2);
     assert.equal(fast.state.speed, 2, "setSpeed(2) updates the rate");
@@ -268,7 +268,7 @@ await test("speed scales how fast the clock advances", async (st) => {
   });
 
   // Non-positive / NaN rates are ignored so the loop can't stall or reverse.
-  await st.test("non-positive rates are ignored", () => {
+  test("non-positive rates are ignored", () => {
     fast.setSpeed(0);
     assert.equal(fast.state.speed, 2, "setSpeed(0) ignored");
     fast.setSpeed(-1);
@@ -277,7 +277,7 @@ await test("speed scales how fast the clock advances", async (st) => {
 });
 
 // A fractional rate slows playback: 50ms wall at 0.5× → 25ms position.
-await test("a fractional rate slows playback", () => {
+test("a fractional rate slows playback", () => {
   const slow = createEngine(frames, 200, clock);
   slow.setSpeed(0.5);
   t = 0;
@@ -289,7 +289,7 @@ await test("a fractional rate slows playback", () => {
 });
 
 // With loop on, hitting the start wraps back to the end and keeps playing.
-await test("reverse runs the clock backwards and wraps with loop on", () => {
+test("reverse runs the clock backwards and wraps with loop on", () => {
   const rev = createEngine(frames, 200, clock);
   rev.setReverse(true);
   assert.equal(rev.state.reverse, true, "setReverse(true) updates state");
@@ -309,7 +309,7 @@ await test("reverse runs the clock backwards and wraps with loop on", () => {
 });
 
 // Reverse + loop OFF parks on the first frame and stops.
-await test("reverse with loop off parks on the first frame", () => {
+test("reverse with loop off parks on the first frame", () => {
   const revOnce = createEngine(frames, 200, clock);
   revOnce.setReverse(true);
   revOnce.setLoop(false);
@@ -328,7 +328,7 @@ await test("reverse with loop off parks on the first frame", () => {
   revOnce.pause();
 });
 
-await test("ping-pong bounces between the ends forever, ignoring loop", () => {
+test("ping-pong bounces between the ends forever, ignoring loop", () => {
   const pp = createEngine(frames, 200, clock);
   pp.setLoop(false); // ping-pong repeats regardless of loop
   pp.setPingPong(true);
@@ -350,7 +350,7 @@ await test("ping-pong bounces between the ends forever, ignoring loop", () => {
 
 // play() on an end in ping-pong bounces off it instead of replaying from the
 // far edge. Paused while heading back, then sent to frame 0: plays forward.
-await test("play() on frame 0 in ping-pong heads forward", () => {
+test("play() on frame 0 in ping-pong heads forward", () => {
   const ppHome = createEngine(frames, 200, clock);
   ppHome.setPingPong(true);
   t = 0;
@@ -371,7 +371,7 @@ await test("play() on frame 0 in ping-pong heads forward", () => {
 });
 
 // Mirror: paused while heading forward, then sent to the last frame: plays back.
-await test("play() on the last frame in ping-pong heads backward", () => {
+test("play() on the last frame in ping-pong heads backward", () => {
   const ppEnd = createEngine(frames, 200, clock);
   ppEnd.setPingPong(true);
   t = 0;
@@ -391,7 +391,7 @@ await test("play() on the last frame in ping-pong heads backward", () => {
 
 // Mutually exclusive at the engine level too: enabling one resets direction so
 // the live behaviour matches whichever was turned on last.
-await test("enabling ping-pong after reverse takes over the direction", () => {
+test("enabling ping-pong after reverse takes over the direction", () => {
   const dirEngine = createEngine(frames, 200, clock);
   dirEngine.setReverse(true);
   assert.equal(dirEngine.state.reverse, true, "reverse on");
