@@ -123,7 +123,10 @@ function fetchViaBackground(
     });
 
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (signal?.aborted) return onAbort();
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
     port.postMessage({ type: "FETCH_GIF", url });
   });
 }
