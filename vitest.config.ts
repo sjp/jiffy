@@ -40,7 +40,7 @@ export default defineConfig({
   plugins: [rawImports()],
   // The Preact automatic runtime, set here to match scripts/build.mjs rather
   // than left for Vite to infer from tsconfig.json.
-  oxc: { jsx: { runtime: "automatic", importSource: "preact" } },
+  oxc: { jsx: { runtime: "automatic", importSource: "preact", development: false } },
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
     environment: "node",
