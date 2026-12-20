@@ -8,7 +8,8 @@
 // Run: `npm test`. Uses the software canvas from ../test/fakeCanvas.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import {
   FakeImageBitmap,
@@ -70,7 +71,7 @@ const look = (bitmap: ImageBitmap): Seen => {
   return { bitmap: fake, value: fake.data[0]!, open: !fake.closed };
 };
 
-await test("a burst of renders evicts each frame, but never while it's lent", async () => {
+test("a burst of renders evicts each frame, but never while it's lent", async () => {
   const { source } = build();
   // Fired together, so every render after the first evicts the one before it.
   const pending = [0, 1, 2, 3].map((i) => source.withBitmap(i, look));
@@ -92,7 +93,7 @@ await test("a burst of renders evicts each frame, but never while it's lent", as
   source.close();
 });
 
-await test("a cache hit is lent synchronously", async () => {
+test("a cache hit is lent synchronously", async () => {
   const { source, produced } = build();
   await source.withBitmap(2, () => {});
   const hit = source.withBitmap(2, look);
@@ -113,7 +114,7 @@ await test("a cache hit is lent synchronously", async () => {
   source.close();
 });
 
-await test("nothing is lent once the source can't produce the frame", async () => {
+test("nothing is lent once the source can't produce the frame", async () => {
   let fail = true;
   const { source } = build(() => fail);
   let called = 0;
@@ -147,7 +148,7 @@ await test("nothing is lent once the source can't produce the frame", async () =
 // straight from the work canvas, so taking a bitmap of it as well would only
 // copy the canvas again; a frame reached any other way is cached, so scrubbing
 // back to it is a hit.
-await test("playing forwards lends the work canvas and caches nothing", async () => {
+test("playing forwards lends the work canvas and caches nothing", async () => {
   const canvas = new FakeOffscreenCanvas(1, 1);
   const keyframe: ImageBitmap = new FakeImageBitmap(canvas);
   const produced: number[] = [];

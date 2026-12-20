@@ -8,7 +8,8 @@
 // odd sub-block sizes and data cut off mid-stream.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { frameBytes, gifFile, lzwEncode, rng, subBlocks } from "../test/gifEncoder.ts";
 import { GIF } from "../test/gifFixture.ts";
@@ -45,7 +46,7 @@ const roundTrip = (frame: Parameters<typeof frameBytes>[0]) => {
 
 // ---- round trips ---------------------------------------------------------
 
-await test("pixels survive an lzw round trip at every minimum code size", () => {
+test("pixels survive an lzw round trip at every minimum code size", () => {
   const random = rng(1);
   for (const minCodeSize of [2, 3, 4, 5, 6, 7, 8]) {
     const colors = 1 << minCodeSize;
@@ -63,7 +64,7 @@ await test("pixels survive an lzw round trip at every minimum code size", () => 
 
 // The table must actually reach 12-bit codes, and fill, for the cases above to
 // mean anything.
-await test("codes grow to 12 bits and a full table is cleared unless the clear is deferred", () => {
+test("codes grow to 12 bits and a full table is cleared unless the clear is deferred", () => {
   const random = rng(2);
   for (const deferredClear of [false, true]) {
     const stats = { maxCodeSize: 0, clears: 0 };
@@ -79,7 +80,7 @@ await test("codes grow to 12 bits and a full table is cleared unless the clear i
 
 // A full table kept as it is, rather than cleared: the decoder has to stop
 // adding codes and stay at 12 bits until a clear code arrives, if one ever does.
-await test("a full table kept rather than cleared keeps decoding", () => {
+test("a full table kept rather than cleared keeps decoding", () => {
   const random = rng(3);
   for (const pixels of [randomPixels(random, 300 * 200, 256), runPixels(random, 300 * 200, 16)]) {
     const decoded = roundTrip({
@@ -94,7 +95,7 @@ await test("a full table kept rather than cleared keeps decoding", () => {
 
 // Clear codes at arbitrary points, including right after another code and in
 // a stream that doesn't start with one.
-await test("clear codes anywhere in the stream decode", () => {
+test("clear codes anywhere in the stream decode", () => {
   const random = rng(4);
   const pixels = runPixels(random, 120 * 80, 64);
   for (const clearEvery of [1, 2, 7, 100, 1000]) {
@@ -111,7 +112,7 @@ await test("clear codes anywhere in the stream decode", () => {
 });
 
 // Sub-blocks of any size: codes straddle every kind of boundary.
-await test("codes straddling sub-blocks of any size decode", () => {
+test("codes straddling sub-blocks of any size decode", () => {
   const random = rng(5);
   const pixels = randomPixels(random, 50 * 50, 32);
   for (const blockSize of [1, 2, 3, 17, 254, 255]) {
@@ -122,7 +123,7 @@ await test("codes straddling sub-blocks of any size decode", () => {
 
 // The rows come in four passes; the output has to be in row order. Heights
 // around the pass strides catch rows a pass should or shouldn't have.
-await test("interlaced rows come out in row order", () => {
+test("interlaced rows come out in row order", () => {
   const random = rng(7);
   for (const height of [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33]) {
     const pixels = randomPixels(random, 13 * height, 16);
@@ -133,7 +134,7 @@ await test("interlaced rows come out in row order", () => {
 
 // ---- streams that end early ----------------------------------------------
 // End-of-information before the last pixel: everything after it stays 0.
-await test("pixels after an early end code are 0", () => {
+test("pixels after an early end code are 0", () => {
   const random = rng(8);
   const pixels = Uint8Array.from(randomPixels(random, 30 * 20, 16), (p) => p | 1);
   const decoded = roundTrip({
@@ -152,7 +153,7 @@ await test("pixels after an early end code are 0", () => {
 
 // Data cut off by the end of the file, with no end code or terminator: the
 // pixels it did reach are kept and the rest are 0.
-await test("data cut off by the end of the file keeps the pixels it reached", () => {
+test("data cut off by the end of the file keeps the pixels it reached", () => {
   const random = rng(9);
   const pixels = Uint8Array.from(randomPixels(random, 40 * 40, 16), (p) => p | 1);
   const whole = gifFile({
@@ -181,7 +182,7 @@ await test("data cut off by the end of the file keeps the pixels it reached", ()
 
 // A code naming an entry that doesn't exist yet is corrupt data: the decode
 // stops there and the rest of the image stays 0.
-await test("a code past the table stops the decode", () => {
+test("a code past the table stops the decode", () => {
   // 2-bit pixels: clear = 4, end = 5, first free code 6. Code 7 straight after
   // the first literal is two past anything defined.
   // Codes (3 bits each): clear(4), 1, 7, …
@@ -207,7 +208,7 @@ await test("a code past the table stops the decode", () => {
 // Damage can define a code in terms of itself: a clear, then the next free
 // code (6) before anything defines it, then a literal, which defines 6 as
 // "6 + 1". Expanding 6 again would never end; the decode has to stop instead.
-await test("a code that names itself stops the decode", () => {
+test("a code that names itself stops the decode", () => {
   const codes = [4, 6, 1, 6, 1];
   let acc = 0;
   codes.forEach((code, i) => (acc |= code << (i * 3)));
@@ -229,7 +230,7 @@ await test("a code that names itself stops the decode", () => {
 
 // An empty image decodes to nothing, and an impossible minimum code size to
 // a blank one, rather than either throwing.
-await test("an empty image and an impossible code size decode without throwing", () => {
+test("an empty image and an impossible code size decode without throwing", () => {
   const empty = roundTrip({ width: 0, height: 5, pixels: [] });
   assert.equal(empty.length, 0, "a zero-width image has no pixels");
   const bytes = gifFile({
@@ -243,7 +244,7 @@ await test("an empty image and an impossible code size decode without throwing",
 
 // ---- the container -------------------------------------------------------
 
-await test("the container yields each image's descriptor, gce and color table", () => {
+test("the container yields each image's descriptor, gce and color table", () => {
   const globalTable = [0, 0, 0, 255, 255, 255];
   const localTable = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
   const bytes = gifFile({
@@ -305,7 +306,7 @@ await test("the container yields each image's descriptor, gce and color table", 
 
 // Extensions are skipped by their sub-block structure, whatever they are, so
 // one this parser doesn't know about doesn't hide the frames after it.
-await test("frames after an unknown extension are kept", () => {
+test("frames after an unknown extension are kept", () => {
   const frame = { width: 1, height: 1, pixels: [1], minCodeSize: 2 };
   const unknownExtension = [0x21, 0x99, 3, 1, 2, 3, 2, 4, 5, 0];
   const comment = [0x21, 0xfe, 5, ...Array.from("hello", (ch) => ch.charCodeAt(0)), 0];
@@ -326,7 +327,7 @@ await test("frames after an unknown extension are kept", () => {
 
 // A plain-text block is a graphic rendering block too: a GCE before it is its
 // own, not the next image's.
-await test("a plain-text block takes the gce before it", () => {
+test("a plain-text block takes the gce before it", () => {
   const plainText = [0x21, 0x01, 12, ...Array.from({ length: 12 }, () => 0), 2, 65, 66, 0];
   const bytes = Uint8Array.from([
     ...gifFile({ width: 1, height: 1, globalTable: [0, 0, 0, 9, 9, 9], frames: [] }).subarray(
@@ -351,7 +352,7 @@ await test("a plain-text block takes the gce before it", () => {
 // The looping extension: count 0 is forever, N is N repeats; ANIMEXTS1.0 is
 // the same extension, other application extensions are not, and only the first
 // looping extension counts.
-await test("the looping extension sets the repeat count", () => {
+test("the looping extension sets the repeat count", () => {
   const app = (id: string, data: number[]) => [
     0x21,
     0xff,
@@ -383,7 +384,7 @@ await test("the looping extension sets the repeat count", () => {
 
 // A file cut off inside a block keeps the images before it, and an image whose
 // descriptor or table is cut short is left out rather than read past the end.
-await test("a file cut off inside a block keeps the images before it", () => {
+test("a file cut off inside a block keeps the images before it", () => {
   const frame = { width: 2, height: 2, pixels: [1, 0, 0, 1], minCodeSize: 2 };
   const whole = gifFile({
     width: 2,
@@ -404,7 +405,7 @@ await test("a file cut off inside a block keeps the images before it", () => {
 // The shared two-frame fixture cut off at every byte: only a header too short
 // to read throws. Past it, an image is kept once its pixel data has started,
 // and its pixels are right once the one data byte holding them has arrived.
-await test("the shared fixture cut off at every byte parses what has arrived", () => {
+test("the shared fixture cut off at every byte parses what has arrived", () => {
   const HEADER_END = 13; // "GIF89a" + logical screen descriptor
   const IMAGE_0_DATA = 39; // past GCT, GCE, descriptor, LZW code size and block length
   const IMAGE_0_END = 40; // its one LZW data byte
@@ -438,7 +439,7 @@ await test("the shared fixture cut off at every byte parses what has arrived", (
 // produced the same frame metadata and indices (save where gifuct ran out of
 // memory on a code that names itself). The digest of those results is pinned
 // here so a change to what this decoder outputs for any of them shows up.
-await test("the corpus decodes to the same pixels as the previous decoder", () => {
+test("the corpus decodes to the same pixels as the previous decoder", () => {
   const random = rng(10);
   // FNV-1a over every frame's metadata and pixels, across the whole corpus.
   let digest = 0x811c9dc5;

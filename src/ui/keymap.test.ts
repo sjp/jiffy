@@ -7,7 +7,8 @@
 //
 // Run: `npm test`.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import type { Engine, EngineState } from "../engine/types.ts";
 import { handleControlKey, SHORTCUTS, type BarKeys } from "./keymap.ts";
@@ -75,7 +76,7 @@ const cases: Array<[string, string]> = [
   ["?", "toggleHelp"], // Shift+/ on most layouts; Shift isn't a chord
 ];
 
-await test("each handled key maps to exactly one call", () => {
+test("each handled key maps to exactly one call", () => {
   for (const [key, expected] of cases) {
     const { engine, keys, calls } = makeEngine();
     const handled = handleControlKey({ key }, engine, keys);
@@ -84,7 +85,7 @@ await test("each handled key maps to exactly one call", () => {
   }
 });
 
-await test("unrelated keys are not handled and touch the engine not at all", () => {
+test("unrelated keys are not handled and touch the engine not at all", () => {
   for (const key of ["a", "Enter", "Escape", "Tab", "ArrowUp", "ArrowDown", "<", ">"]) {
     const { engine, keys, calls } = makeEngine();
     const handled = handleControlKey({ key }, engine, keys);
@@ -95,7 +96,7 @@ await test("unrelated keys are not handled and touch the engine not at all", () 
 
 // Cmd+[ / Alt+← go back a page, Ctrl+Space switches input method and so on: a
 // chord is never ours, whatever key it carries, and must not be preventDefaulted.
-await test("Ctrl, Cmd and Alt chords belong to the browser", () => {
+test("Ctrl, Cmd and Alt chords belong to the browser", () => {
   for (const modifier of ["ctrlKey", "metaKey", "altKey"] as const) {
     for (const [key] of cases) {
       const { engine, keys, calls } = makeEngine();
@@ -107,7 +108,7 @@ await test("Ctrl, Cmd and Alt chords belong to the browser", () => {
 });
 
 // Windows reports AltGr as Ctrl+Alt; `key` is still the character typed.
-await test("AltGr is how some layouts type a key, not a chord", () => {
+test("AltGr is how some layouts type a key, not a chord", () => {
   const { engine, keys, calls } = makeEngine();
   const altGr = (k: string) => k === "AltGraph";
   const handled = handleControlKey(
@@ -119,7 +120,7 @@ await test("AltGr is how some layouts type a key, not a chord", () => {
   assert.deepEqual(calls, ["change(speed, 1.5)"]);
 });
 
-await test("Shift alone doesn't stop a shortcut", () => {
+test("Shift alone doesn't stop a shortcut", () => {
   const { engine, keys, calls } = makeEngine();
   const shifted = { key: "ArrowRight", shiftKey: true };
   assert.equal(handleControlKey(shifted, engine, keys), true, "Shift+ArrowRight is handled");
@@ -128,7 +129,7 @@ await test("Shift alone doesn't stop a shortcut", () => {
 
 // Regression guard: End must seek to whatever the engine currently reports as
 // its last frame, not a captured constant.
-await test("End reads the live frame count off the engine", () => {
+test("End reads the live frame count off the engine", () => {
   const { engine, keys, calls } = makeEngine();
   engine.state.frameCount = 1234;
   handleControlKey({ key: "End" }, engine, keys);
@@ -138,7 +139,7 @@ await test("End reads the live frame count off the engine", () => {
 // Presets: 0.25, 0.5, 1, 1.5, 2, 4. A rate between two (not one the menu can
 // set, but the keymap shouldn't depend on that) moves to the next preset in
 // the direction pressed.
-await test("[ and ] walk the menu's speed presets and stop at the ends", () => {
+test("[ and ] walk the menu's speed presets and stop at the ends", () => {
   const speedCases: Array<[number, string, number]> = [
     [1, "]", 1.5],
     [2, "]", 4],
@@ -156,14 +157,14 @@ await test("[ and ] walk the menu's speed presets and stop at the ends", () => {
   }
 });
 
-await test("L flips the Loop setting from whatever it is", () => {
+test("L flips the Loop setting from whatever it is", () => {
   const { engine, keys, calls } = makeEngine({ loop: false, speed: 1 });
   handleControlKey({ key: "l" }, engine, keys);
   assert.deepEqual(calls, ["change(loop, true)"], "L turns a stopped loop back on");
 });
 
 // The arrow glyphs and "Space" are how the help spells key values.
-await test("every key the map handles is in the help, and the reverse", () => {
+test("every key the map handles is in the help, and the reverse", () => {
   const spelled: Record<string, string> = { "←": "ArrowLeft", "→": "ArrowRight", Space: " " };
   const listed = SHORTCUTS.flatMap((s) => s.keys).map((k) => spelled[k] ?? k);
   const handled = cases.map(([key]) => key).filter((k) => k !== "Spacebar" && k !== "l");

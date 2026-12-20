@@ -6,7 +6,8 @@
 // what a browser returns), and each element is given the box it's meant to have.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { findImageAtPoint, findImageInStack } from "./pick.ts";
 
@@ -23,7 +24,7 @@ const img = (src = "http://x/a.gif") => {
 };
 const div = () => sized(document.createElement("div"));
 
-await test("the topmost image in the stack wins", () => {
+test("the topmost image in the stack wins", () => {
   const overlay = div(); // a stretched link overlay, a caption gradient, …
   const target = img();
   assert.equal(
@@ -42,7 +43,7 @@ await test("the topmost image in the stack wins", () => {
   assert.equal(findImageInStack([above, target], 10, 10), above, "the topmost image wins");
 });
 
-await test("invisible images are skipped", () => {
+test("invisible images are skipped", () => {
   const pixel = sized(document.createElement("img"), 0, 0); // 0×0 tracking pixel
   const real = img();
   assert.equal(
@@ -55,7 +56,7 @@ await test("invisible images are skipped", () => {
 
 // `elementsFromPoint` retargets shadow content to its host, so the image inside
 // a custom element only shows up when the host's root is hit-tested in turn.
-await test("shadow hosts are re-tested against their own root", () => {
+test("shadow hosts are re-tested against their own root", () => {
   const host = div();
   document.body.appendChild(host);
   const root = host.attachShadow({ mode: "open" });
@@ -93,7 +94,7 @@ await test("shadow hosts are re-tested against their own root", () => {
   host.remove();
 });
 
-await test("findImageAtPoint drives the document", () => {
+test("findImageAtPoint drives the document", () => {
   const overlay = div();
   const beneath = img("http://x/point.gif");
   const hitTester = {

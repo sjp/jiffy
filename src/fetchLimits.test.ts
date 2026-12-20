@@ -4,7 +4,8 @@
 // or open a hole (too loose).
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import {
   assertImageContentType,
@@ -15,7 +16,7 @@ import {
   readCappedChunks,
 } from "./fetchLimits.ts";
 
-await test("isPrivateHost counts what only this network can reach as private", () => {
+test("isPrivateHost counts what only this network can reach as private", () => {
   for (const host of [
     "localhost",
     "app.localhost",
@@ -66,7 +67,7 @@ await test("isPrivateHost counts what only this network can reach as private", (
 
 // The near misses either side of each range must stay public, or ordinary
 // images stop loading.
-await test("the near misses either side of each private range stay public", () => {
+test("the near misses either side of each private range stay public", () => {
   for (const host of [
     "example.com",
     "cdn.example.co.uk",
@@ -104,7 +105,7 @@ await test("the near misses either side of each private range stay public", () =
 const reach = (url: string, pageUrl?: string) => () =>
   assertReachableFromPage(new URL(url), pageUrl);
 
-await test("assertReachableFromPage refuses a private target unless the page is local too", () => {
+test("assertReachableFromPage refuses a private target unless the page is local too", () => {
   assert.throws(reach("http://10.0.0.1/a.gif", "https://example.com/"), /Refusing to fetch/);
   assert.throws(reach("http://10.0.0.1/a.gif"), /Refusing to fetch/, "no sender = treat as public");
   assert.throws(reach("http://10.0.0.1/a.gif", "not a url"), /Refusing to fetch/);
@@ -117,7 +118,7 @@ await test("assertReachableFromPage refuses a private target unless the page is 
 });
 
 // The forms the URL parser rewrites must still be caught after parsing.
-await test("the forms the URL parser rewrites are still refused after parsing", () => {
+test("the forms the URL parser rewrites are still refused after parsing", () => {
   for (const url of [
     "http://[::ffff:10.0.0.1]/a.gif",
     "http://localhost./a.gif",
@@ -130,13 +131,13 @@ await test("the forms the URL parser rewrites are still refused after parsing", 
   }
 });
 
-await test("a public name with a trailing dot and a data: URL are reachable", () => {
+test("a public name with a trailing dot and a data: URL are reachable", () => {
   assert.doesNotThrow(reach("https://example.com./a.gif", "https://example.com/"));
   // data: has no host to judge and carries its bytes inline.
   assert.doesNotThrow(reach("data:image/gif;base64,AAAA", "https://example.com/"));
 });
 
-await test("assertImageContentType allows images and byte streams and refuses the rest", () => {
+test("assertImageContentType allows images and byte streams and refuses the rest", () => {
   const withType = (value: string | null) =>
     ({ headers: { get: () => value } }) as unknown as Response;
 
@@ -181,7 +182,7 @@ const collect = async (response: Response, maxBytes: number) => {
   return [...concatBytes(chunks, total)];
 };
 
-await test("readCappedChunks reads a stream through and trips the cap mid-stream", async () => {
+test("readCappedChunks reads a stream through and trips the cap mid-stream", async () => {
   assert.deepEqual(await collect(streamed([[1, 2], [3]]), 10), [1, 2, 3], "reads stream through");
   await assert.rejects(
     () =>
@@ -198,7 +199,7 @@ await test("readCappedChunks reads a stream through and trips the cap mid-stream
 });
 
 // A response with no readable body falls back to arrayBuffer(), cap and all.
-await test("a response with no readable body falls back to arrayBuffer(), cap and all", async () => {
+test("a response with no readable body falls back to arrayBuffer(), cap and all", async () => {
   const buffered = (bytes: number[]) =>
     ({
       body: null,

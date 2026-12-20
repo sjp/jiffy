@@ -4,7 +4,8 @@
 // Both collaborators are injected, so no network and no `browser.*` are touched.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+
+import { test } from "vitest";
 
 import { bytesToBase64 } from "../messages.ts";
 import type { FetchGifEvent, FetchGifRequest } from "../messages.ts";
@@ -137,7 +138,7 @@ const harness = (
 const bytesOf = (buf: ArrayBuffer) => [...new Uint8Array(buf)];
 const corsFailure = () => new TypeError("Failed to fetch");
 
-await test("tier 1 handles what it can, with no port to the background", async () => {
+test("tier 1 handles what it can, with no port to the background", async () => {
   const h = harness({ fetch: async () => fakeResponse({ bytes: new Uint8Array([1, 2, 3]) }) });
   const buf = await h.fetchGifBytes("http://example.com/a.gif");
   assert.deepEqual(bytesOf(buf), [1, 2, 3], "bytes come straight from the direct fetch");
@@ -149,7 +150,7 @@ await test("tier 1 handles what it can, with no port to the background", async (
 });
 
 // blob: only resolves in the page's origin.
-await test("blob: is fetched directly and never reaches the background", async () => {
+test("blob: is fetched directly and never reaches the background", async () => {
   const h = harness({ fetch: async () => fakeResponse({ bytes: new Uint8Array([9]) }) });
   const buf = await h.fetchGifBytes("blob:http://example.com/2f8c-4f2a");
   assert.deepEqual(bytesOf(buf), [9], "blob: fetched directly");
@@ -158,7 +159,7 @@ await test("blob: is fetched directly and never reaches the background", async (
 
 // A cross-origin image with no CORS headers fails the direct fetch; the
 // background's host permissions get it.
-await test("a CORS failure falls back to the background", async () => {
+test("a CORS failure falls back to the background", async () => {
   const h = harness({
     fetch: async () => {
       throw corsFailure();
@@ -170,7 +171,7 @@ await test("a CORS failure falls back to the background", async () => {
   assert.equal(h.ports[0]?.disconnected, true, "the port is closed once the bytes are in");
 });
 
-await test("multi-chunk transfers rejoin in order", async () => {
+test("multi-chunk transfers rejoin in order", async () => {
   const h = harness({
     fetch: async () => {
       throw corsFailure();
@@ -186,7 +187,7 @@ await test("multi-chunk transfers rejoin in order", async () => {
   assert.deepEqual(bytesOf(buf), [1, 2, 3, 4, 5, 6], "chunks are concatenated in arrival order");
 });
 
-await test("a transfer with no chunks at all is an empty image, not a hang", async () => {
+test("a transfer with no chunks at all is an empty image, not a hang", async () => {
   const h = harness({
     fetch: async () => {
       throw corsFailure();
@@ -198,7 +199,7 @@ await test("a transfer with no chunks at all is an empty image, not a hang", asy
 
 // A server that answers the content script's request with an error status may
 // still answer the background's, so that's worth a retry too.
-await test("an error status from the direct fetch is retried via the background", async () => {
+test("an error status from the direct fetch is retried via the background", async () => {
   const h = harness({
     fetch: async () => fakeResponse({ ok: false, status: 403, statusText: "Forbidden" }),
   });
@@ -207,7 +208,7 @@ await test("an error status from the direct fetch is retried via the background"
   assert.equal(h.ports.length, 1);
 });
 
-await test("a scheme the direct tier won't touch skips tier 1 entirely", async () => {
+test("a scheme the direct tier won't touch skips tier 1 entirely", async () => {
   const h = harness({
     reply: (port) => port.emit({ type: "FETCH_ERROR", error: "refused" }),
   });
@@ -217,7 +218,7 @@ await test("a scheme the direct tier won't touch skips tier 1 entirely", async (
   assert.equal(h.ports[0]?.disconnected, true, "and the port is closed after the error");
 });
 
-await test("both tiers failing surfaces the background's error", async () => {
+test("both tiers failing surfaces the background's error", async () => {
   const h = harness({
     fetch: async () => {
       throw corsFailure();
@@ -227,7 +228,7 @@ await test("both tiers failing surfaces the background's error", async () => {
   await assert.rejects(() => h.fetchGifBytes("http://example.com/missing.gif"), /404/);
 });
 
-await test("a port that closes without a terminal message is an error, not a hang", async () => {
+test("a port that closes without a terminal message is an error, not a hang", async () => {
   const h = harness({
     fetch: async () => {
       throw corsFailure();
@@ -238,7 +239,7 @@ await test("a port that closes without a terminal message is an error, not a han
 });
 
 // The size cap is enforced on tier 1 too, without a retry.
-await test("an oversized direct body is rejected without a retry", async () => {
+test("an oversized direct body is rejected without a retry", async () => {
   const h = harness({
     fetch: async () => fakeResponse({ bytes: new Uint8Array([1, 2, 3, 4, 5]) }),
     maxBytes: 2,
@@ -247,7 +248,7 @@ await test("an oversized direct body is rejected without a retry", async () => {
   assert.equal(h.ports.length, 0, "an oversized image is not re-downloaded by the background");
 });
 
-await test("a declared oversize is rejected before reading", async () => {
+test("a declared oversize is rejected before reading", async () => {
   const h = harness({
     fetch: async () => fakeResponse({ bytes: new Uint8Array([1]), contentLength: 9_999_999 }),
     maxBytes: 2,
@@ -256,7 +257,7 @@ await test("a declared oversize is rejected before reading", async () => {
   assert.equal(h.ports.length, 0, "declared oversize rejected before reading");
 });
 
-await test("an already aborted signal runs neither tier", async () => {
+test("an already aborted signal runs neither tier", async () => {
   const h = harness();
   const ac = new AbortController();
   ac.abort();
@@ -266,7 +267,7 @@ await test("an already aborted signal runs neither tier", async () => {
   assert.equal(h.direct.length + h.ports.length, 0, "nothing attempted after an abort");
 });
 
-await test("aborting mid-transfer cancels tier 1 for real, and doesn't fall back", async () => {
+test("aborting mid-transfer cancels tier 1 for real, and doesn't fall back", async () => {
   const ac = new AbortController();
   const h = harness({
     fetch: (_url, init) =>
@@ -285,7 +286,7 @@ await test("aborting mid-transfer cancels tier 1 for real, and doesn't fall back
 
 // Aborting while the background tier is in flight unwinds immediately and hangs
 // up the port — which is what stops the download on the other side.
-await test("aborting during the background tier unwinds and hangs up the port", async () => {
+test("aborting during the background tier unwinds and hangs up the port", async () => {
   const ac = new AbortController();
   const h = harness({
     fetch: async () => {
@@ -300,7 +301,7 @@ await test("aborting during the background tier unwinds and hangs up the port", 
   assert.equal(h.ports[0]?.disconnected, true, "the abort closes the port");
 });
 
-await test("chunks that arrive after the client has settled are ignored, not appended", async () => {
+test("chunks that arrive after the client has settled are ignored, not appended", async () => {
   const h = harness({
     fetch: async () => {
       throw corsFailure();
