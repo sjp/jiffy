@@ -1,13 +1,12 @@
-// Component test for <Controls>, rendered in jsdom via the esbuild
-// test runner. `act` (from preact, no extra dep) flushes renders + effects so
-// assertions see the updated DOM. The engine uses an injected clock so no real
-// rAF runs.
+// Component test for <Controls>, rendered in jsdom. `act` (from preact, no
+// extra dep) flushes renders + effects so assertions see the updated DOM. The
+// engine uses an injected clock so no real rAF runs.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
 import { render } from "preact";
 import { act } from "preact/test-utils";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import { createEngine, type EngineClock } from "../engine/engine.ts";
 import { Controls, type FrameActions } from "./Controls.tsx";
@@ -32,16 +31,22 @@ document.body.appendChild(container);
 
 // Each case builds on what the one before left behind: the engine state, the
 // speed set from the keyboard, the menu left open or closed.
-await test("the controls bar drives the engine", async (t) => {
-  await act(() => {
-    render(<Controls engine={engine} />, container);
-  });
-
+describe("the controls bar drives the engine", () => {
   const buttons = () => Array.from(container.querySelectorAll("button"));
-  const [prev, toggle, next] = buttons();
   const text = () => container.textContent ?? "";
+  let prev: HTMLButtonElement | undefined;
+  let toggle: HTMLButtonElement | undefined;
+  let next: HTMLButtonElement | undefined;
+  let bar: HTMLElement;
 
-  const bar = container.querySelector(".bar") as HTMLElement;
+  beforeAll(async () => {
+    await act(() => {
+      render(<Controls engine={engine} />, container);
+    });
+    [prev, toggle, next] = buttons();
+    bar = container.querySelector(".bar") as HTMLElement;
+  });
+  afterAll(() => render(null, container));
 
   const press = async (key: string, init: KeyboardEventInit = {}) => {
     const event = new window.KeyboardEvent("keydown", {
@@ -62,7 +67,7 @@ await test("the controls bar drives the engine", async (t) => {
   const loopToggle = () => container.querySelector('[role="menuitemcheckbox"]') as HTMLElement;
   let cog: HTMLButtonElement;
 
-  await t.test("the buttons play, pause and step", async () => {
+  test("the buttons play, pause and step", async () => {
     assert.equal(buttons().length, 4, "prev / play-pause / next / settings cog");
 
     // Initial: paused, frame 1 of 3.
@@ -89,7 +94,7 @@ await test("the controls bar drives the engine", async (t) => {
   // Shortcuts are scoped to the focusable bar (not document), so they only fire
   // when the controls have focus. Space toggles + preventDefaults (no page
   // scroll); arrows step. State starts paused on frame 1 after the steps above.
-  await t.test("keyboard shortcuts toggle and step", async () => {
+  test("keyboard shortcuts toggle and step", async () => {
     assert.equal(bar.tabIndex, 0, "controls bar is focusable");
 
     const space = await press(" ");
@@ -115,7 +120,7 @@ await test("the controls bar drives the engine", async (t) => {
 
   // Speed and loop keys change the settings the menu shows, and the bar says
   // what they became, since the menu is closed.
-  await t.test("speed and loop keys say what they changed", async () => {
+  test("speed and loop keys say what they changed", async () => {
     const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
     assert.equal(status(), "", "no status until a setting changes");
 
@@ -136,7 +141,7 @@ await test("the controls bar drives the engine", async (t) => {
   });
 
   // Chords are the browser's: Cmd+] is Forward on macOS, Ctrl+L the address bar.
-  await t.test("chords are left for the browser", async () => {
+  test("chords are left for the browser", async () => {
     for (const [key, init] of [
       ["]", { metaKey: true }],
       ["l", { ctrlKey: true }],
@@ -153,7 +158,7 @@ await test("the controls bar drives the engine", async (t) => {
   // `?` opens the shortcuts help as a dialog that takes the focus; the
   // shortcuts still work while it's up, and `?` or Escape put the focus back on
   // the bar.
-  await t.test("? opens the shortcuts help, which gives the focus back", async () => {
+  test("? opens the shortcuts help, which gives the focus back", async () => {
     assert.equal(help(), null, "no help until asked for");
     const question = await press("?", { shiftKey: true });
     assert.equal(question.defaultPrevented, true, "? is consumed");
@@ -188,7 +193,7 @@ await test("the controls bar drives the engine", async (t) => {
     assert.equal(document.activeElement, buttons()[0], "…without pulling the focus back");
   });
 
-  await t.test("the buttons advertise the keys that do what they do", async () => {
+  test("the buttons advertise the keys that do what they do", async () => {
     assert.equal(prev!.getAttribute("aria-keyshortcuts"), "ArrowLeft ,");
     assert.equal(toggle!.getAttribute("aria-keyshortcuts"), "Space");
     assert.equal(next!.getAttribute("aria-keyshortcuts"), "ArrowRight .");
@@ -196,7 +201,7 @@ await test("the controls bar drives the engine", async (t) => {
   });
 
   // The cog is always present; clicking it opens a popover menu, Escape closes it.
-  await t.test("the cog opens the settings menu", async () => {
+  test("the cog opens the settings menu", async () => {
     // Leave a speed set from the keyboard, to check the menu shows it.
     await press("]");
 
@@ -219,7 +224,7 @@ await test("the controls bar drives the engine", async (t) => {
 
   // The Loop toggle drives the engine. It starts on (engine loops by default);
   // clicking it turns looping off, clicking again turns it back on.
-  await t.test("the Loop toggle drives the engine", async () => {
+  test("the Loop toggle drives the engine", async () => {
     assert.ok(loopToggle(), "menu has a Loop toggle");
     assert.equal(engine.state.loop, true, "engine loops by default");
     assert.equal(loopToggle().getAttribute("aria-checked"), "true", "toggle is on");
@@ -235,7 +240,7 @@ await test("the controls bar drives the engine", async (t) => {
   // The Speed entry opens a sub-panel of rates and drives engine.setSpeed. It
   // is at 1.5×, from the keyboard above; picking 2× updates the engine and returns to the main
   // panel.
-  await t.test("the Speed sub-panel drives the engine", async () => {
+  test("the Speed sub-panel drives the engine", async () => {
     const speedRow = buttons().find((b) => (b.textContent ?? "").includes("Speed")) as HTMLElement;
     assert.ok(speedRow, "menu has a Speed row");
     assert.equal(engine.state.speed, 1.5, "engine speed is the keyboard's 1.5×");
@@ -252,7 +257,7 @@ await test("the controls bar drives the engine", async (t) => {
   });
 
   // Reverse and Ping Pong are mutually-exclusive toggles that drive the engine.
-  await t.test("Reverse and Ping Pong are mutually exclusive", async () => {
+  test("Reverse and Ping Pong are mutually exclusive", async () => {
     const checkboxes = () =>
       Array.from(container.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'));
     const findToggle = (label: string): HTMLElement =>
@@ -284,13 +289,13 @@ await test("the controls bar drives the engine", async (t) => {
     assert.equal(engine.state.pingpong, false, "enabling Reverse clears Ping Pong");
   });
 
-  await t.test("Escape closes the menu", async () => {
+  test("Escape closes the menu", async () => {
     await press("Escape");
     assert.equal(cog.getAttribute("aria-expanded"), "false", "Escape closes menu");
     assert.equal(container.querySelector('[role="menu"]'), null, "popover removed after Escape");
   });
 
-  await t.test("the menu offers the shortcuts help", async () => {
+  test("the menu offers the shortcuts help", async () => {
     await act(() => cog.click());
     assert.equal(rowLabelled("Copy frame"), undefined, "no export rows without an exporter");
     assert.equal(
@@ -308,7 +313,7 @@ await test("the controls bar drives the engine", async (t) => {
 
   // Copy/save are menu rows rather than buttons in the bar, and they act on the
   // frame that's on screen at the moment they're picked.
-  await t.test("copy and save act on the frame on screen", async () => {
+  test("copy and save act on the frame on screen", async () => {
     const exported: Array<[string, number]> = [];
     const rerender = async (withExport: boolean): Promise<void> => {
       await act(() => {
@@ -346,7 +351,7 @@ await test("the controls bar drives the engine", async (t) => {
   // It opens upwards, but not off the top of the screen: near the top it opens
   // downwards, and either way it is held to the room it has. jsdom has no
   // layout, so the menu's anchor and its natural height are handed in.
-  await t.test("the menu stays on screen", async () => {
+  test("the menu stays on screen", async () => {
     const settingsBox = container.querySelector<HTMLElement>(".settings")!;
     const realScrollHeight = Object.getOwnPropertyDescriptor(
       window.Element.prototype,
@@ -386,7 +391,7 @@ await test("the controls bar drives the engine", async (t) => {
 // Enter/Space snaps it back, all without leaking through to the bar's own
 // shortcuts behind it. It shares the engine with the cases above but checks
 // only what its own keys do to it.
-await test("the move handle is reachable from the keyboard", async () => {
+test("the move handle is reachable from the keyboard", async () => {
   const nudges: Array<[number, number]> = [];
   let resets = 0;
   const gripBox = document.createElement("div");
@@ -454,14 +459,12 @@ await test("the move handle is reachable from the keyboard", async () => {
   gripBox.remove();
 });
 
-render(null, container);
-
 // The engine notifies on every frame. The scrubber and the readout follow it,
 // but the rest of the bar (its buttons, icons and menu rows) has nothing new
 // to show and shouldn't be rebuilt. The export rows are built from
 // `frameActions` on each render of the bar, so counting reads of it counts
 // those renders.
-await test("only the clock re-renders per frame", async () => {
+test("only the clock re-renders per frame", async () => {
   let barRenders = 0;
   const counted: FrameActions = {
     get copy() {

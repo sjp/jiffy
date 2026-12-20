@@ -4,10 +4,10 @@
 // render/act, plain node:assert.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
 
 import { render } from "preact";
 import { act } from "preact/test-utils";
+import { afterAll, beforeAll, describe, test } from "vitest";
 
 import type { Settings, SettingsEntry, SettingValue } from "./settings.ts";
 import { SettingsMenu } from "./SettingsMenu.tsx";
@@ -47,8 +47,8 @@ const text = () => container.textContent ?? "";
 const radios = () => Array.from(container.querySelectorAll('[role="menuitemradio"]'));
 
 // Each case builds on the panel and value the one before it left behind.
-await test("an options entry opens a sub-panel and sets its value", async (t) => {
-  await t.test("the main panel shows one row with the label and current value", async () => {
+describe("an options entry opens a sub-panel and sets its value", () => {
+  test("the main panel shows one row with the label and current value", async () => {
     await renderMenu();
 
     // Main panel: one row showing label + current value, marked as a menuitem.
@@ -63,7 +63,7 @@ await test("an options entry opens a sub-panel and sets its value", async (t) =>
     assert.equal(rows()[0]!.getAttribute("role"), "menuitem", "main row is menuitem");
   });
 
-  await t.test("the sub-panel lists the options with the current one checked", async () => {
+  test("the sub-panel lists the options with the current one checked", async () => {
     // Open the sub-panel.
     await act(() => rows()[0]!.click());
     assert.equal(radios().length, 3, "sub-panel lists the three options");
@@ -72,7 +72,7 @@ await test("an options entry opens a sub-panel and sets its value", async (t) =>
     assert.match(checked[0]!.textContent ?? "", /Normal/, "Normal is checked");
   });
 
-  await t.test("choosing an option reports it and returns to the main panel", async () => {
+  test("choosing an option reports it and returns to the main panel", async () => {
     // Select a new option → onChange fires; the panel returns to the main list.
     const twoX = radios().find((r) => (r.textContent ?? "").includes("2×"))!;
     await act(() => (twoX as HTMLElement).click());
@@ -84,7 +84,7 @@ await test("an options entry opens a sub-panel and sets its value", async (t) =>
     assert.match(text(), /2×/, "main row reflects the new value");
   });
 
-  await t.test("the back header returns to main without making a change", async () => {
+  test("the back header returns to main without making a change", async () => {
     await act(() => rows()[0]!.click());
     const back = container.querySelector("button.menu-back") as HTMLElement;
     assert.ok(back, "sub-panel has a back button");
@@ -118,7 +118,7 @@ const renderToggle = async (): Promise<void> => {
 
 const toggleRow = () => container.querySelector('[role="menuitemcheckbox"]') as HTMLElement;
 
-await test("toggle entries flip in place (no sub-panel)", async () => {
+test("toggle entries flip in place (no sub-panel)", async () => {
   await renderToggle();
   assert.ok(toggleRow(), "toggle renders as a menuitemcheckbox (no sub-panel)");
   assert.equal(toggleRow().getAttribute("aria-checked"), "true", "starts checked");
@@ -152,7 +152,7 @@ const actionRow = (label: string) =>
 
 // Actions are one-shot rows below the settings, separated by a rule so the two
 // kinds of row don't read as one list.
-await test("action rows sit below a rule and run when picked", async () => {
+test("action rows sit below a rule and run when picked", async () => {
   await renderWithActions(toggleConfig);
   assert.equal(rows().length, 3, "the toggle plus the two actions");
   assert.ok(container.querySelector('[role="separator"]'), "a rule divides settings from actions");
@@ -169,7 +169,7 @@ await test("action rows sit below a rule and run when picked", async () => {
 
 // The "No settings" placeholder is for a genuinely empty menu, and no rule is
 // drawn with nothing above it.
-await test("actions alone still make a menu", async () => {
+test("actions alone still make a menu", async () => {
   await renderWithActions([]);
   assert.equal(rows().length, 2, "just the actions");
   assert.equal(container.querySelector(".menu-empty"), null, "not treated as empty");
@@ -186,7 +186,6 @@ await test("actions alone still make a menu", async () => {
 // A fresh container, because the menu focuses its first row on MOUNT — which is
 // what opening it is, and re-rendering into `container` would only diff the
 // instance that is already there.
-render(null, container);
 const navBox = document.createElement("div");
 document.body.appendChild(navBox);
 
@@ -235,8 +234,14 @@ const key = async (name: string) => {
 };
 
 // Each case builds on where the one before it left focus.
-await test("the menu follows menu keyboard semantics", async (t) => {
-  await t.test("focus starts on the first row, the only tab stop", async () => {
+describe("the menu follows menu keyboard semantics", () => {
+  beforeAll(() => render(null, container));
+  afterAll(() => {
+    render(null, navBox);
+    navBox.remove();
+  });
+
+  test("focus starts on the first row, the only tab stop", async () => {
     await renderNav();
     // Opening the menu is this component mounting, so it focuses its own first row —
     // <Controls> no longer has to reach in and do it.
@@ -245,7 +250,7 @@ await test("the menu follows menu keyboard semantics", async (t) => {
     assert.deepEqual(tabStops(), [focused()], "the focused row is the only tab stop");
   });
 
-  await t.test("arrow keys, Home and End move between rows", async () => {
+  test("arrow keys, Home and End move between rows", async () => {
     const down = await key("ArrowDown");
     assert.match(focusedText(), /Speed/, "ArrowDown moves to the next row");
     assert.equal(down.defaultPrevented, true, "and is consumed, so the page can't scroll");
@@ -265,7 +270,7 @@ await test("the menu follows menu keyboard semantics", async (t) => {
 
   // Right enters the sub-panel of the row that owns one and lands on the current
   // choice; Left comes back out, onto the row it was opened from.
-  await t.test("ArrowRight enters a sub-panel and ArrowLeft leaves it", async () => {
+  test("ArrowRight enters a sub-panel and ArrowLeft leaves it", async () => {
     await key("Home");
     await key("ArrowDown"); // Speed
     const right = await key("ArrowRight");
@@ -278,7 +283,7 @@ await test("the menu follows menu keyboard semantics", async (t) => {
   });
 
   // A row with no sub-panel has nothing to enter, so the key is left alone.
-  await t.test("ArrowRight on a row with no sub-panel is left alone", async () => {
+  test("ArrowRight on a row with no sub-panel is left alone", async () => {
     await key("Home"); // Loop
     const noPanel = await key("ArrowRight");
     assert.equal(
@@ -289,8 +294,3 @@ await test("the menu follows menu keyboard semantics", async (t) => {
     assert.equal(noPanel.defaultPrevented, false, "and is not consumed");
   });
 });
-
-render(null, navBox);
-navBox.remove();
-
-render(null, container);
