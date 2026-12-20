@@ -221,6 +221,7 @@ npm run dev:chrome
 ```sh
 npm run typecheck       # TypeScript (no emit), sources and tests
 npm run test            # Unit tests
+npm run test:watch      # Unit tests, re-run on change
 npm run test:smoke      # Real-browser test (needs dist-chrome/)
 npm run lint            # web-ext lint on dist-firefox/
 npm run lint:js         # oxlint, including type-aware rules
@@ -243,13 +244,14 @@ lint is a hard failure if that package is missing rather than quietly skipping
 them. It reads the nearest `tsconfig.json`, which reaches the test files through
 the project reference in it.
 
-Tests are bundled with esbuild (for JSX and the `.css` import) and run one
-process per file, concurrently; see `scripts/test.mjs`. A passing file prints
-one line and swallows its own output — set `JIFFY_TEST_VERBOSE=1` to see it, and
-the `console.debug` the tests deliberately provoke along with it. Each file is a
-series of named `node:test` cases, so a failed case doesn't stop the rest of the
-file. To narrow a run, pass a piece of a file's path, a name pattern, or both:
-`npm test -- Scrubber --test-name-pattern="follows the clock"`.
+The unit tests run under [Vitest](https://vitest.dev/), configured in
+`vitest.config.ts`, which loads the `.css` and image-fixture imports the way the
+esbuild app build does. Each file runs in its own isolated module graph, and a
+failed case doesn't stop the rest of the file. A passing run is quiet: a test's
+console output is shown only when it fails. Set `JIFFY_TEST_VERBOSE=1` to see it
+for every test, along with the `console.debug` the tests deliberately provoke.
+To narrow a run, pass a piece of a file's path, a name pattern (`-t`), or both:
+`npm test -- Scrubber -t "resumes playback"`.
 
 `test:smoke` is the one test that isn't headless. It loads `dist-chrome/` into
 the oldest Chrome `minimum_chrome_version` claims to support — downloaded from
