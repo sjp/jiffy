@@ -72,7 +72,7 @@ import puppeteer, {
   type Page,
   type WebWorker,
 } from "puppeteer-core";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 
 import { GIF } from "../src/test/gifFixture.ts";
 
@@ -197,6 +197,33 @@ const FORMATS_HTML = `<!doctype html>
 </html>
 `;
 
+/** The GIF with its black and white swapped for red and blue, to tell it from the original. */
+const COLOUR_GIF = Buffer.from(GIF);
+COLOUR_GIF.set([0xff, 0x00, 0x00, 0x00, 0x00, 0xff], 13);
+
+/** How long the GIF is held back from whoever `/slow.gif?<who>` names. */
+const SLOW_MS = 1500;
+
+/**
+ * An image whose own copy arrives at once but whose animation takes Jiffy a
+ * while to fetch, which leaves the page time to change it in between.
+ */
+const SWAP_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jiffy swapped-image fixture</title>
+<style>
+  body { margin: 40px; background: #808080; }
+  img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
+</style>
+</head>
+<body>
+  <img id="swap" src="/slow.gif?script" alt="swapped">
+</body>
+</html>
+`;
+
 /** A name that isn't private, for a page on the public web. Chrome is told to resolve it here. */
 const PUBLIC_HOST = "public.test";
 
@@ -241,6 +268,24 @@ async function startServer(): Promise<{ server: Server; port: number }> {
       }
       res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
       res.end(Buffer.from(GIF));
+      return;
+    }
+    if (url.pathname === "/colour.gif" || url.pathname === "/slow.gif") {
+      const colour = url.pathname === "/colour.gif";
+      const asker = req.headers["sec-fetch-dest"] === "empty" ? "?script" : "?img";
+      const send = (): void => {
+        res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
+        res.end(colour ? COLOUR_GIF : Buffer.from(GIF));
+      };
+      // The held-back image outlasts the held-back fetch, so the page is still
+      // waiting for its new picture when Jiffy has the old one ready.
+      const delay = url.search !== asker ? 0 : asker === "?img" ? SLOW_MS * 2 : SLOW_MS;
+      setTimeout(send, delay);
+      return;
+    }
+    if (url.pathname === "/swap") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(SWAP_HTML);
       return;
     }
     const image = images[url.pathname];
@@ -1372,5 +1417,73 @@ describe("an image on this computer, in a srcdoc frame", () => {
   ])("is not requested for a public page's $kind", async ({ query }) => {
     expect(await pickFramed(`http://${PUBLIC_HOST}:${port}/framed${query}`)).toBe("refused");
     expect(fromBackground(PUBLIC_HOST)).toEqual([]);
+  });
+});
+
+// A carousel or lazy-loader can move an image on to another picture, or take it
+// off the page, while Jiffy is still fetching the one that was clicked.
+describe("an image that changes while it loads", () => {
+  let swapPage: Page;
+  let swapUrl: string;
+  let seen: Seen;
+  beforeEach(async () => {
+    swapUrl = `http://127.0.0.1:${port}/swap`;
+    swapPage = await chrome!.newPage();
+    seen = watch(swapPage);
+    await swapPage.goto(swapUrl, { waitUntil: "load" });
+    await armPick(worker, swapUrl);
+    await swapPage.click("#swap");
+    await waitForToast(true);
+  });
+  afterEach(async () => {
+    expect(seen.pageErrors).toEqual([]);
+    await swapPage.close();
+  });
+
+  /** Wait for the "Loading…" message to be up, or to be gone. */
+  const waitForToast = (up: boolean) =>
+    swapPage.waitForFunction(
+      (want) =>
+        [...document.querySelectorAll("*")].some((el) =>
+          el.shadowRoot?.querySelector(".toast")?.textContent.includes("Loading…"),
+        ) === want,
+      { timeout: READY_MS },
+      up,
+    );
+
+  const isRed = ([r, g, b]: Rgb) => r > 195 && g < 60 && b < 60;
+  const isBlue = ([r, g, b]: Rgb) => r < 60 && g < 60 && b > 195;
+
+  test.for([
+    { what: "a new src", name: "src", url: "/colour.gif" },
+    // Still on its way when the old picture is ready to play.
+    { what: "a slow new src", name: "src", url: "/colour.gif?img" },
+    { what: "a slow new srcset", name: "srcset", url: "/colour.gif?img" },
+  ])("plays the new picture after $what", async ({ name, url }) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await swapPage.evaluate(
+      (attribute, value) => {
+        document.querySelector("#swap")!.setAttribute(attribute, value);
+      },
+      name,
+      url,
+    );
+    // Past the point where either fetch, or the slow picture, has come in.
+    await new Promise((resolve) => setTimeout(resolve, SLOW_MS * 2 + 1000));
+    expect(await visibility(swapPage, "#swap"), "a player is up").toBe("hidden");
+
+    const first = await sampleImage(swapPage, "#swap");
+    expect(isRed(first.left) && isBlue(first.right), JSON.stringify(first)).toBe(true);
+    expect(await pressControl(swapPage, "Next frame"), "no Next frame button").toBe(true);
+    const second = await sampleImage(swapPage, "#swap");
+    expect(isBlue(second.left) && isRed(second.right), JSON.stringify(second)).toBe(true);
+    await waitForToast(false);
+  });
+
+  test("a removed image takes its loading message with it", async () => {
+    await swapPage.evaluate(() => document.querySelector("#swap")!.remove());
+    await waitForToast(false);
+    await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
+    expect(await jiffyHosts(swapPage)).toEqual({ overlays: 0, controls: 0 });
   });
 });
