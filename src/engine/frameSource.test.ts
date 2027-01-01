@@ -25,6 +25,8 @@ import {
   installFakeCanvas,
   pixelAt,
 } from "../test/fakeCanvas.ts";
+import { gifFile } from "../test/gifEncoder.ts";
+import { decodeGifImage, parseGif } from "./gif.ts";
 
 installFakeCanvas();
 
@@ -43,6 +45,7 @@ const {
   DISPOSE_NONE,
   DISPOSE_PREVIOUS,
 } = await import("./frameSource.ts");
+type FramePatch = import("./frameSource.ts").FramePatch;
 type FrameStep = import("./frameSource.ts").FrameStep;
 
 // ---- a synthetic animation ------------------------------------------------
@@ -732,11 +735,77 @@ test("only an animation that reads pixels back asks for a CPU canvas", async () 
   }
 });
 
+// Frames of different sizes, the larger ones first, so what one leaves in the
+// buffer they are decompressed into would show in the next. The last one's data
+// stops short, and the pixels it never reaches are 0.
+const lzwFile = gifFile({
+  width: 6,
+  height: 4,
+  frames: [
+    { width: 6, height: 4, pixels: Array.from({ length: 24 }, (_, i) => i % 3) },
+    { left: 1, top: 1, width: 4, height: 3, pixels: Array.from({ length: 12 }, (_, i) => i % 4) },
+    { left: 2, width: 2, height: 2, pixels: [1, 3, 3, 2], interlaced: true },
+    { width: 5, height: 4, pixels: new Uint8Array(20).fill(1), lzw: { stopAfter: 7 } },
+  ],
+});
+/** `lzwFile`'s frames, kept compressed or decompressed up front. */
+const lzwSteps = (compressed: boolean): FrameStep[] =>
+  parseGif(lzwFile).images.map((image) => ({
+    patch: compressed
+      ? { kind: "lzw", file: lzwFile, image, palette: PALETTE }
+      : { kind: "indexed", pixels: decodeGifImage(lzwFile, image), palette: PALETTE },
+    x: image.left,
+    y: image.top,
+    width: image.width,
+    height: image.height,
+    clear: false,
+    dispose: DISPOSE_NONE,
+  }));
+
+test("a compressed patch draws what its decompressed pixels do", async () => {
+  const sources = await Promise.all(
+    [true, false].map((compressed) =>
+      createFrameSource({ width: 6, height: 4, steps: lzwSteps(compressed) }),
+    ),
+  );
+  for (const i of [0, 1, 2, 3, 1, 3, 2, 0]) {
+    const [actual, wanted] = await Promise.all(sources.map((source) => copyFrame(source, i)));
+    assert.deepEqual(actual!.data, wanted!.data, `frame ${i}`);
+  }
+  for (const source of sources) source.close();
+});
+
+test("the file compressed patches share is moved between threads once", () => {
+  const file = lzwFile.slice();
+  const sharing = lzwSteps(true).map((step) => ({
+    ...step,
+    patch: { ...step.patch, file, palette: PALETTE.slice() } as FramePatch,
+  }));
+  const data = { width: 6, height: 4, steps: sharing, keyframeInterval: 16, keyframes: [] };
+  const transfer = frameSourceTransferables(data);
+  assert.equal(transfer.filter((item) => item === file.buffer).length, 1, "the file, once");
+  assert.equal(transfer.length, 1 + sharing.length, "and each palette");
+
+  const moved = structuredClone(data, { transfer });
+  assert.equal(file.byteLength, 0, "the file is moved, not copied");
+  const files = moved.steps.map((step) => (step.patch as { file: Uint8Array }).file);
+  assert.deepEqual(files[0], lzwFile, "it arrives whole");
+  assert.ok(
+    files.every((other) => other === files[0]),
+    "every step still shares it",
+  );
+});
+
 test("patchBytes and keyframeCount size patches and keyframes", () => {
   assert.equal(
     patchBytes(steps[0]!),
     (steps[0]!.patch as { pixels: Uint8Array }).pixels.byteLength + PALETTE.byteLength,
     "indexed patch bytes = pixels + palette",
+  );
+  assert.equal(
+    patchBytes(lzwSteps(true)[0]!),
+    PALETTE.byteLength,
+    "a compressed patch leaves out the file, which every step shares",
   );
   assert.equal(patchBytes({ ...steps[0]!, patch: null }), 0, "a patchless step costs nothing");
   assert.equal(keyframeCount(0), 1, "an empty animation still costs one canvas");

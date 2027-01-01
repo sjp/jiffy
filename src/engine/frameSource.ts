@@ -33,6 +33,7 @@
 // and hydrates the result on it (see src/content/decodeInWorker.ts).
 
 import { createCachedSource } from "./cachedSource";
+import { decodeGifImage, type GifImage } from "./gif";
 import { bitmapBytes, playbackOverheadBytes, throwIfAborted } from "./types";
 
 /**
@@ -57,6 +58,9 @@ export type Dispose = typeof DISPOSE_NONE | typeof DISPOSE_BACKGROUND | typeof D
  * - `indexed`: GIF. One byte per pixel into a 256-entry RGBA palette, which
  *   is a quarter of an RGBA patch and exactly what the LZW decode already
  *   produced.
+ * - `lzw`: a GIF whose indexed pixels wouldn't fit in memory. The frame stays
+ *   compressed in the file, which every step shares, and is decoded again each
+ *   time it is drawn: several times slower to draw, for a fraction of the bytes.
  * - `blob`: WebP/APNG. The frame's own compressed sub-image, rewrapped as a
  *   standalone file the browser can decode natively — typically two orders of
  *   magnitude smaller than its pixels.
@@ -73,6 +77,15 @@ export type FramePatch =
        * out-of-table index reads opaque black rather than off the end (see
        * decode.ts's PALETTE_ENTRIES).
        */
+      palette: Uint32Array;
+    }
+  | {
+      kind: "lzw";
+      /** The whole GIF file; the same array in every step. */
+      file: Uint8Array;
+      /** Where in `file` the frame's data is, and its shape. */
+      image: GifImage;
+      /** As for `indexed`. */
       palette: Uint32Array;
     }
   | { kind: "blob"; blob: Blob };
@@ -95,11 +108,15 @@ export interface FrameStep {
   dispose: Dispose;
 }
 
-/** Bytes a step's retained patch costs. */
+/**
+ * Bytes a step's retained patch costs. An `lzw` patch's file is left out: all the
+ * steps share it, so adding it up per step would count it once per frame.
+ */
 export function patchBytes(step: FrameStep): number {
   const p = step.patch;
   if (!p) return 0;
-  return p.kind === "indexed" ? p.pixels.byteLength + p.palette.byteLength : p.blob.size;
+  if (p.kind === "blob") return p.blob.size;
+  return p.palette.byteLength + (p.kind === "indexed" ? p.pixels.byteLength : 0);
 }
 
 /** Number of full-canvas bitmaps a `frameCount`-frame source will retain. */
@@ -264,15 +281,15 @@ export interface Keyframe {
 /**
  * The parts of `data` whose backing memory should MOVE rather than be copied
  * when it's posted between threads: the keyframe bitmaps and the indexed
- * patches' pixel buffers, which together are the hundreds of MB a long
- * animation holds.
+ * patches' pixel buffers (or the file that compressed ones are decoded from),
+ * which together are the hundreds of MB a long animation holds.
  *
  * The DISPOSE_PREVIOUS keyframes' snapshots move too, as plain pixel buffers,
  * so both threads don't hold a copy of each while the message is in flight.
  *
  * De-duplicated because frames of a GIF that share a colour table share one
- * palette array, and naming the same buffer twice in a transfer list is a
- * DataCloneError.
+ * palette array, and compressed ones all share the file, and naming the same
+ * buffer twice in a transfer list is a DataCloneError.
  */
 export function frameSourceTransferables(data: FrameSourceData): Transferable[] {
   const transfer = new Set<Transferable>();
@@ -282,8 +299,8 @@ export function frameSourceTransferables(data: FrameSourceData): Transferable[] 
   }
   for (const step of data.steps) {
     const patch = step.patch;
-    if (patch?.kind === "indexed") {
-      transfer.add(patch.pixels.buffer as ArrayBuffer);
+    if (patch && patch.kind !== "blob") {
+      transfer.add((patch.kind === "indexed" ? patch.pixels : patch.file).buffer as ArrayBuffer);
       transfer.add(patch.palette.buffer as ArrayBuffer);
     }
   }
@@ -346,8 +363,20 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
   let stageImage: ImageData | null = null;
   let stagePixels: Uint32Array | null = null;
 
-  /** Paint an indexed patch through the staging canvas. */
-  const drawIndexed = (step: FrameStep, patch: Extract<FramePatch, { kind: "indexed" }>): void => {
+  // What `lzw` patches are decoded into, kept for the next one and only replaced
+  // by a larger one, so playing doesn't leave a frame's worth of garbage each time.
+  let decoded: Uint8Array<ArrayBuffer> | null = null;
+
+  /** Decompress an `lzw` patch. The pixels are good until the next call. */
+  const decodeLzw = (patch: Extract<FramePatch, { kind: "lzw" }>): Uint8Array => {
+    const { file, image } = patch;
+    const pixelCount = image.width * image.height;
+    if (!decoded || decoded.length < pixelCount) decoded = new Uint8Array(pixelCount);
+    return decodeGifImage(file, image, decoded);
+  };
+
+  /** Paint a GIF patch through the staging canvas, decompressing it if need be. */
+  const drawIndexed = (step: FrameStep, patch: Exclude<FramePatch, { kind: "blob" }>): void => {
     const { width: w, height: h } = step;
     if (w === 0 || h === 0) return; // nothing to stage
     if (!stage || !stageCtx) {
@@ -372,7 +401,8 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
     // transparent ones included — nothing of the previous patch survives, and
     // the reused buffer needs no clearing first.
     const out = stagePixels;
-    const { pixels, palette } = patch;
+    const { palette } = patch;
+    const pixels = patch.kind === "indexed" ? patch.pixels : decodeLzw(patch);
     for (let i = 0; i < out.length; i++) out[i] = palette[pixels[i]!]!;
     stageCtx.putImageData(stageImage, 0, 0);
     ctx.drawImage(stage, step.x, step.y);
