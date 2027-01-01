@@ -286,6 +286,51 @@ test("truncated and malformed files keep the frames they have", async () => {
   skipped.source.close();
 });
 
+// Browsers read WebP with libwebp, which takes a frame's size from its bitstream
+// rather than from the frame header, and refuses a file with a frame that
+// reaches past the canvas.
+describe("a frame's size", () => {
+  const u16le = (n: number): number[] => [n & 0xff, n >> 8];
+  /** The start of a lossy bitstream: frame tag, start code, width, height. */
+  const lossy = (w: number, h: number) =>
+    chunk("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, ...u16le(w), ...u16le(h)]);
+  /** The start of a lossless one: signature, then both sizes less one in 14 bits. */
+  const lossless = (w: number, h: number) =>
+    chunk("VP8L", [0x2f, ...u32le((w - 1) | ((h - 1) << 14))]);
+  const alpha = (w: number, h: number) => [...chunk("ALPH", [0]), ...lossy(w, h)];
+  const frame = (x: number, y: number, w: number, h: number, data: number[]) =>
+    chunk("ANMF", [
+      ...[x / 2, y / 2, w - 1, h - 1, 100].flatMap(u24le),
+      0x00, // flags: keep canvas, alpha-blend
+      ...data,
+    ]);
+  const webpOf = (...frames: number[][]) =>
+    ab(buildWebP([chunk("VP8X", vp8x(8, 8, true)), chunk("ANIM", anim()), ...frames]));
+  const fits = frame(0, 0, 8, 8, lossy(8, 8));
+
+  test.for([
+    ["lossy", lossy],
+    ["lossless", lossless],
+    ["lossy with alpha", alpha],
+  ] as const)("is its bitstream's: %s", async ([, bitstream]) => {
+    const { source } = await decodeWebP(webpOf(fits, frame(2, 4, 60, 60, bitstream(6, 3))));
+    const step = source.detach!().steps[1]!;
+    assert.deepEqual([step.x, step.y, step.width, step.height], [2, 4, 6, 3]);
+  });
+
+  test.for([
+    ["too wide", frame(0, 0, 9, 8, lossless(9, 8))],
+    ["too tall", frame(0, 0, 8, 9, lossy(8, 9))],
+    ["pushed out sideways", frame(2, 0, 8, 8, lossy(8, 8))],
+    ["pushed out downwards", frame(0, 2, 8, 8, alpha(8, 8))],
+    ["with a bitstream far larger than it says", frame(0, 0, 8, 8, lossless(16383, 16383))],
+  ] as const)("fails the decode if it doesn't fit the canvas: %s", async ([, misfit]) => {
+    for (const bytes of [webpOf(fits, misfit, fits), webpOf(misfit, fits), webpOf(fits, misfit)]) {
+      await assert.rejects(() => decodeWebP(bytes), /^Error: decodeWebP: a frame doesn't fit/);
+    }
+  });
+});
+
 test("an aborted signal rejects the WebP decode with AbortError", async () => {
   const abortedWebP = new AbortController();
   abortedWebP.abort();

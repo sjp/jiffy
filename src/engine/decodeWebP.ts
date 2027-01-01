@@ -52,6 +52,37 @@ function readCC(buf: ArrayBuffer, byteOffset: number): string {
   return String.fromCharCode(v[0]!, v[1]!, v[2]!, v[3]!);
 }
 
+/**
+ * The size a frame's own VP8/VP8L bitstream declares, or null if it has none
+ * that can be read. `data` is an ANMF's sub-chunks: an optional ALPH, then the
+ * bitstream.
+ */
+function bitstreamSize(data: ArrayBuffer): { width: number; height: number } | null {
+  let offset = 0;
+  while (offset + 8 <= data.byteLength) {
+    const cc = readCC(data, offset);
+    const size = readU32LE(data, offset + 4);
+    const at = offset + 8;
+    if (cc === "VP8L") {
+      // A signature byte, then width - 1 and height - 1 in 14 bits each.
+      if (at + 5 > data.byteLength) return null;
+      const bits = readU32LE(data, at + 1);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    }
+    if (cc === "VP8 ") {
+      // A 3-byte frame tag and a 3-byte start code, then width and height in the
+      // low 14 bits of a u16 each; the top two are an upscaling hint.
+      if (at + 10 > data.byteLength) return null;
+      return {
+        width: readU16LE(data, at + 6) & 0x3fff,
+        height: readU16LE(data, at + 8) & 0x3fff,
+      };
+    }
+    offset = at + size + (size & 1);
+  }
+  return null;
+}
+
 interface RawFrame {
   x: number;
   y: number;
@@ -103,15 +134,25 @@ function parseAnimatedWebP(buf: ArrayBuffer): {
       // Anything shorter can't hold the 16-byte frame header and at least one
       // sub-chunk header, so there is no frame in it to show.
       const flags = new Uint8Array(buf, data + 15, 1)[0]!;
-      frames.push({
-        x: readU24LE(buf, data) * 2,
-        y: readU24LE(buf, data + 3) * 2,
+      const frameData = buf.slice(data + 16, data + chunkSize);
+      // The frame header gives a size too, but libwebp, which browsers read WebP
+      // with, goes by the bitstream's. So does `createImageBitmap`, so this is
+      // also the size that says how much memory decoding the frame takes.
+      const { width, height } = bitstreamSize(frameData) ?? {
         width: readU24LE(buf, data + 6) + 1,
         height: readU24LE(buf, data + 9) + 1,
+      };
+      const x = readU24LE(buf, data) * 2;
+      const y = readU24LE(buf, data + 3) * 2;
+      frames.push({
+        x,
+        y,
+        width,
+        height,
         durationMs: readU24LE(buf, data + 12),
         disposeToBackground: (flags & DISPOSAL_BACKGROUND) !== 0,
         overwrite: (flags & BLENDING_OVERWRITE) !== 0,
-        frameData: buf.slice(data + 16, data + chunkSize),
+        frameData,
       });
     }
 
@@ -120,6 +161,13 @@ function parseAnimatedWebP(buf: ArrayBuffer): {
 
   if (!canvasWidth || !canvasHeight) throw new Error("decodeWebP: missing VP8X canvas dimensions");
   if (frames.length === 0) throw new Error("decodeWebP: no ANMF frames found");
+  // WebP forbids a frame that reaches past the canvas, and libwebp refuses the
+  // whole file over one: the page shows a broken image, so there is no animation
+  // to match. Playing it would also have `createImageBitmap` decode a frame of any
+  // size the file likes, which the budget wouldn't know of.
+  if (frames.some((f) => f.x + f.width > canvasWidth || f.y + f.height > canvasHeight)) {
+    throw new Error("decodeWebP: a frame doesn't fit the canvas");
+  }
 
   return { canvasWidth, canvasHeight, loopCount, frames };
 }

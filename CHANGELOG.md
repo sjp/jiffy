@@ -192,6 +192,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   forbids, plays only the frames before it, as in Chrome. If there is just one,
   it reports "Not an animated image". Such a frame could take far more memory
   than Jiffy allows for an image.
+- A WebP with a frame that reaches past the picture's edges, which browsers
+  refuse to show, fails with "Couldn't load this image" instead of playing. That
+  frame too could take more memory than Jiffy allows.
 - Messages, the pick outline and **Save frame…** work on pages without a
   `<body>`, such as frameset pages. There, messages and the outline used to
   stay invisible, and on a page with no `<body>` at all they failed with an
