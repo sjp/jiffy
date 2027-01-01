@@ -14,7 +14,7 @@
 import type { FrameSource } from "../engine/frameSource";
 import type { Engine } from "../engine/types";
 import { createHost } from "./host";
-import { hostBlendMode, mirrorStyle } from "./imageStyle";
+import { hostBlendMode, mirrorStyle, shownOpacity } from "./imageStyle";
 import { trackImageBox } from "./trackBox";
 import { boxWithin, overlayBox } from "./transformBox";
 import type { OverlayBox } from "./transformBox";
@@ -132,7 +132,8 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
    * page is free to rotate or scale the image while the player is up.
    */
   const reposition = (): void => {
-    const { top, within } = mounted.settle();
+    const place = mounted.settle();
+    const { top, within } = place;
     const onPage = overlayBox(img, top);
     const box = (within && boxWithin(onPage, within as HTMLElement)) ?? onPage;
     const shown = within ? fitWithin(box, within) : box;
@@ -148,6 +149,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     mounted.host.style.transform = box.transform;
     mounted.place(box.left, box.top);
     syncStyle();
+    canvas.style.opacity = `${shownOpacity(img, place)}`;
     mounted.host.style.mixBlendMode = hostBlendMode(img, top);
   };
 

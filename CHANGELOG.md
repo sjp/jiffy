@@ -94,6 +94,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   player is up, such as a filter that goes away when the pointer is over the
   image's card, are followed too. A mask or filter that refers to an SVG element
   in the page (`url(#…)`) is still left out.
+- An image in a faded container, such as a dimmed card or a slide that fades in
+  and out, plays as faded as the image was, and follows the fade. It used to play
+  at full strength, even over a container the page had hidden with `opacity: 0`.
 - An image turned or scaled with the CSS `rotate` and `scale` properties, as
   Tailwind CSS 4 does, plays at that angle and size. Only `transform` was looked
   at, so a turned image got an upright player over the whole rectangle around it.

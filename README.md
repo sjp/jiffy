@@ -130,6 +130,10 @@ still work while the bar has focus. The same list is on the bar itself: press
   image's own border, padding, shadow, filter, mask and so on, but not a filter,
   mask or clip path that refers to an SVG element in the page (`url(#…)`), which
   the browser can't find from inside the player. The image plays without it.
+- **Backgrounds show through in faded containers.** The player is as faded as
+  the image was. But it lies over the page rather than inside the container, so
+  when a half-transparent container has a background of its own, some of that
+  shows through the picture.
 - **No controls while an image itself is fullscreen.** When a page makes just the
   image fullscreen, rather than something around it, browsers leave no place for
   the player bar. The animation stays as it was, and the bar is back when you

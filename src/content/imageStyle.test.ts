@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { afterEach, describe, test } from "vitest";
 
-import { hostBlendMode, mirrorStyle } from "./imageStyle.ts";
+import { hostBlendMode, mirrorStyle, shownOpacity } from "./imageStyle.ts";
 
 afterEach(() => document.body.replaceChildren());
 
@@ -56,7 +56,7 @@ describe("mirrorStyle", () => {
   });
 
   test("follows a change, and writes only what changed", () => {
-    const img = styled("filter: grayscale(1); opacity: 0.5");
+    const img = styled("filter: grayscale(1); object-fit: cover");
     const canvas = document.createElement("canvas");
     const written: string[] = [];
     const setProperty = canvas.style.setProperty.bind(canvas.style);
@@ -73,7 +73,7 @@ describe("mirrorStyle", () => {
     sync();
     assert.deepEqual(written, ["filter"]);
     assert.equal(canvas.style.filter, "none");
-    assert.equal(canvas.style.opacity, "0.5");
+    assert.equal(canvas.style.objectFit, "cover");
   });
 
   // From inside the shadow root these name nothing, and a mask that isn't found
@@ -103,6 +103,54 @@ describe("mirrorStyle", () => {
     const canvas = document.createElement("canvas");
     mirrorStyle(styled("", box("background: red")), canvas)();
     assert.equal(canvas.style.backgroundColor, "rgba(0, 0, 0, 0)");
+  });
+});
+
+describe("shownOpacity", () => {
+  const PAGE = { top: null, within: null };
+  const near = (actual: number, expected: number): void =>
+    assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+  afterEach(() => document.documentElement.removeAttribute("style"));
+
+  test("is 1 where nothing is faded", () => {
+    assert.equal(shownOpacity(styled("", box("")), PAGE), 1);
+  });
+  test("multiplies the image's own with that of every element around it", () => {
+    const img = styled("opacity: 0.5", box("opacity: 0.8", box("", box("opacity: 0.5"))));
+    near(shownOpacity(img, PAGE), 0.2);
+  });
+  test("is 0 in a container that is faded out", () => {
+    assert.equal(shownOpacity(styled("opacity: 0.5", box("opacity: 0")), PAGE), 0);
+  });
+  test("leaves out <html>, which the overlay is in too", () => {
+    document.documentElement.style.opacity = "0.5";
+    near(shownOpacity(styled("", box("opacity: 0.4")), PAGE), 0.4);
+  });
+  test("counts inline elements, but not those with no box", () => {
+    near(shownOpacity(styled("", box("display: inline; opacity: 0.4")), PAGE), 0.4);
+    assert.equal(shownOpacity(styled("", box("display: contents; opacity: 0.4")), PAGE), 1);
+  });
+  test("finds the elements around a slot and a shadow host", () => {
+    const host = box("opacity: 0.5");
+    const frame = document.createElement("div");
+    frame.style.opacity = "0.4";
+    frame.append(document.createElement("slot"));
+    host.attachShadow({ mode: "open" }).append(frame);
+    near(shownOpacity(styled("", host), PAGE), 0.2);
+  });
+  test("leaves out the dialog the overlay is drawn in, and what is around that", () => {
+    const dialog = box("opacity: 0.5", box("opacity: 0.1"));
+    const img = styled("opacity: 0.9", box("opacity: 0.8", dialog));
+    near(shownOpacity(img, { top: dialog, within: dialog }), 0.72);
+  });
+  test("counts the dialog, but nothing around it, for an overlay on top of it", () => {
+    const dialog = box("opacity: 0.5", box("opacity: 0.1"));
+    const img = styled("opacity: 0.9", box("opacity: 0.8", dialog));
+    near(shownOpacity(img, { top: dialog, within: null }), 0.36);
+  });
+  test("is the image's own alone when that is in the top layer itself", () => {
+    const img = styled("opacity: 0.9", box("opacity: 0.1"));
+    near(shownOpacity(img, { top: img, within: null }), 0.9);
   });
 });
 

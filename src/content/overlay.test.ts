@@ -229,6 +229,20 @@ test("the img is hidden with visibility, not opacity", async () => {
   assert.equal(styled.style.getPropertyValue("opacity"), "1", "the page's own opacity survives");
 });
 
+test("the canvas follows a fade of what the image is in", async () => {
+  const card = document.createElement("div");
+  card.style.opacity = "0.25";
+  const inCard = card.appendChild(document.createElement("img"));
+  document.body.appendChild(card);
+  const inCardOverlay = createOverlay(inCard, fakeEngine(), deferredSource([0]));
+  assert.equal(inCardOverlay.canvas.style.opacity, "0.25", "as faded as the card from the start");
+  card.style.opacity = "0";
+  await new Promise((resolve) => setTimeout(resolve, 0)); // deliver the mutation
+  flushFrame();
+  assert.equal(inCardOverlay.canvas.style.opacity, "0", "and gone with it");
+  inCardOverlay.destroy();
+});
+
 test("an inline visibility the page set itself is restored, priority included", () => {
   const hidden = document.createElement("img");
   hidden.style.setProperty("visibility", "collapse", "important");

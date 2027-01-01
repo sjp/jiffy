@@ -357,13 +357,19 @@ async function startServer(): Promise<{ server: Server; port: number }> {
       if (req.headers["sec-fetch-dest"] === "empty") {
         gifFetches.push({ query: url.search, origin: req.headers.origin });
       }
-      res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
+      res.writeHead(200, {
+        "content-type": "image/gif",
+        "cache-control": "no-store",
+      });
       res.end(Buffer.from(GIF));
       return;
     }
     const still = { "/steady.gif": STEADY_GIF, "/clear.gif": CLEAR_GIF }[url.pathname];
     if (still) {
-      res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
+      res.writeHead(200, {
+        "content-type": "image/gif",
+        "cache-control": "no-store",
+      });
       res.end(still);
       return;
     }
@@ -376,7 +382,10 @@ async function startServer(): Promise<{ server: Server; port: number }> {
       const colour = url.pathname === "/colour.gif";
       const asker = req.headers["sec-fetch-dest"] === "empty" ? "?script" : "?img";
       const send = (): void => {
-        res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
+        res.writeHead(200, {
+          "content-type": "image/gif",
+          "cache-control": "no-store",
+        });
         res.end(colour ? COLOUR_GIF : Buffer.from(GIF));
       };
       // The held-back image outlasts the held-back fetch, so the page is still
@@ -397,7 +406,10 @@ async function startServer(): Promise<{ server: Server; port: number }> {
     }
     const image = images[url.pathname];
     if (image) {
-      res.writeHead(200, { "content-type": image[0], "cache-control": "no-store" });
+      res.writeHead(200, {
+        "content-type": image[0],
+        "cache-control": "no-store",
+      });
       res.end(image[1]);
       return;
     }
@@ -479,7 +491,11 @@ async function resolveChrome(
   manifest: Manifest,
 ): Promise<{ executablePath: string; described: string }> {
   const override = process.env["JIFFY_SMOKE_CHROME"];
-  if (override) return { executablePath: override, described: `${override} (JIFFY_SMOKE_CHROME)` };
+  if (override)
+    return {
+      executablePath: override,
+      described: `${override} (JIFFY_SMOKE_CHROME)`,
+    };
 
   const milestone = manifest.minimum_chrome_version ?? "";
   expect(milestone, "minimum_chrome_version is a milestone number").toMatch(/^\d+$/);
@@ -697,7 +713,10 @@ const isBar = (node: DomNode): boolean =>
  */
 async function barNodes(page: Page): Promise<DomNode[][]> {
   const session = await devtools(page);
-  const { root: doc } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
+  const { root: doc } = await session.send("DOM.getDocument", {
+    depth: -1,
+    pierce: true,
+  });
   return flatten(doc as DomNode)
     .filter(isBar)
     .map(flatten);
@@ -706,7 +725,9 @@ async function barNodes(page: Page): Promise<DomNode[][]> {
 /** Run `fn` in the page with `node` as its argument, and return what it returns. */
 async function onNode<T>(page: Page, node: DomNode, fn: (el: HTMLElement) => T): Promise<T> {
   const session = await devtools(page);
-  const { object } = await session.send("DOM.resolveNode", { backendNodeId: node.backendNodeId });
+  const { object } = await session.send("DOM.resolveNode", {
+    backendNodeId: node.backendNodeId,
+  });
   const { result, exceptionDetails } = await session.send("Runtime.callFunctionOn", {
     objectId: object.objectId!,
     functionDeclaration: `function () { return (${fn.toString()})(this); }`,
@@ -867,7 +888,12 @@ interface Seen {
 
 /** Start collecting what `page` says about itself: errors, workers and Jiffy's console notes. */
 function watch(page: Page): Seen {
-  const seen: Seen = { pageErrors: [], mainThreadNotes: [], backgroundFetches: [], workerUrls: [] };
+  const seen: Seen = {
+    pageErrors: [],
+    mainThreadNotes: [],
+    backgroundFetches: [],
+    workerUrls: [],
+  };
   page.on("pageerror", (err) =>
     seen.pageErrors.push(err instanceof Error ? err.message : String(err)),
   );
@@ -1048,7 +1074,10 @@ describe("a transformed, scrolled page with a same-origin and a cross-origin ima
     });
 
     test("the readout's tooltip names the GIF", async () => {
-      expect(await readoutInfo(page)).toEqual({ title: GIF_INFO, hidden: GIF_INFO });
+      expect(await readoutInfo(page)).toEqual({
+        title: GIF_INFO,
+        hidden: GIF_INFO,
+      });
     });
 
     // Chrome refuses a dedicated worker whose script is an extension URL, so the
@@ -1541,7 +1570,10 @@ describe("WebP and APNG", () => {
     beforeAll(() => pick(worker, formatsPage, formatsUrl, selector));
 
     test(`the readout's tooltip names the ${format}`, async () => {
-      expect(await readoutInfo(formatsPage)).toEqual({ title: info, hidden: info });
+      expect(await readoutInfo(formatsPage)).toEqual({
+        title: info,
+        hidden: info,
+      });
     });
     test(`an animated ${format} draws frame 0`, async () => {
       expectFrame(await sampleImage(formatsPage, selector), 0, `after the ${format} pick`);
@@ -1785,7 +1817,10 @@ describe("an image in the top layer", () => {
   // twice would have them the right way round again.
   test.for([
     { how: "transform", css: "" },
-    { how: "rotate and scale", css: "#turned { transform: none; rotate: 180deg; scale: 0.9; }" },
+    {
+      how: "rotate and scale",
+      css: "#turned { transform: none; rotate: 180deg; scale: 0.9; }",
+    },
   ])("is turned once in a dialog that is scrolled, and turned with $how", async ({ css }) => {
     if (css) await topPage.addStyleTag({ content: css });
     await showModal("#turned");
@@ -2053,6 +2088,16 @@ describe("an image the page has styled", () => {
       img.src = url;
       await img.decode();
     }, src);
+  /** Put the image in the innermost of the elements in `html`, and those in its card. */
+  const putInside = (html: string): Promise<void> =>
+    page.evaluate((around) => {
+      const pic = document.querySelector("#pic")!;
+      const card = document.querySelector(".card")!;
+      card.innerHTML = around;
+      let innermost: Element = card;
+      while (innermost.firstElementChild) innermost = innermost.firstElementChild;
+      innermost.append(pic);
+    }, html);
   /** Pick the image, and see through the bar to what it is over. */
   async function pickAlone(): Promise<void> {
     await pick(worker, page, pageUrl, "#pic");
@@ -2146,7 +2191,10 @@ describe("an image the page has styled", () => {
       what: "a mask",
       css: "mask: linear-gradient(90deg, #000, transparent) content-box; padding: 20px;",
     },
-    { what: "a mask from a file", css: "mask: url(/clear.gif) 0 0 / 100% 100%;" },
+    {
+      what: "a mask from a file",
+      css: "mask: url(/clear.gif) 0 0 / 100% 100%;",
+    },
     { what: "a blend mode", css: "mix-blend-mode: multiply;" },
     {
       what: "a blend mode and a filter on a transparent picture",
@@ -2174,7 +2222,10 @@ describe("an image the page has styled", () => {
       css: `border-radius: 40px 0; scale: 0.8; }
         .card { rotate: 20deg; scale: 0.7 -0.9; } body { rotate: -5deg;`,
     },
-    { what: "half a turn about an upright axis", css: "rotate: y 180deg; border-radius: 90px 0;" },
+    {
+      what: "half a turn about an upright axis",
+      css: "rotate: y 180deg; border-radius: 90px 0;",
+    },
   ])("looks the same with $what", async ({ css, gif, reach }) => {
     if (gif) await useGif(gif);
     await addCss(`#pic { ${css} }`);
@@ -2206,7 +2257,9 @@ describe("an image the page has styled", () => {
   test.for([
     { around: '<a style="rotate: 45deg">' },
     { around: '<a style="transform: rotate(45deg)">' },
-    { around: '<a style="scale: 1.5"><span style="display: contents; rotate: 45deg">' },
+    {
+      around: '<a style="scale: 1.5"><span style="display: contents; rotate: 45deg">',
+    },
     { around: '<ruby style="rotate: 45deg">' },
     { around: '<a style="perspective: 200px">', css: "rotate: 20deg;" },
     { around: '<a style="display: inline-block; rotate: 20deg">' },
@@ -2216,17 +2269,128 @@ describe("an image the page has styled", () => {
     },
   ])("looks the same within $around", async ({ around, css = "" }) => {
     await addCss(`#pic { display: inline; border-radius: 40px 0; ${css} }`);
-    await page.evaluate((html) => {
-      const pic = document.querySelector("#pic")!;
-      const card = pic.parentElement!;
-      card.innerHTML = html;
-      let innermost: Element = card;
-      while (innermost.firstElementChild) innermost = innermost.firstElementChild;
-      innermost.append(pic);
-    }, around);
+    await putInside(around);
     const before = await shoot();
     await pickAlone();
     await expectSame(before, "with the player", 1);
+  });
+
+  // The card has no background here, as the page's own colour has to show through
+  // the faded image and nothing else.
+  test.for([
+    { what: "a faded container", around: '<div style="opacity: 0.2">' },
+    {
+      what: "nested faded containers, and a fade of its own",
+      around: '<div style="opacity: 0.8"><p><span style="opacity: 0.5">',
+      css: "opacity: 0.7;",
+    },
+    {
+      what: "a container faded out altogether",
+      around: '<div style="opacity: 0">',
+    },
+    { what: "a faded page", around: "<div>", css: "} html { opacity: 0.4;" },
+    {
+      what: "a fade on an element with no box",
+      around: '<div style="opacity: 0.6"><div style="display: contents; opacity: 0.3">',
+    },
+    {
+      what: "a blend mode in a faded container",
+      around: '<div style="opacity: 0.5">',
+      css: "mix-blend-mode: multiply;",
+    },
+  ])("looks the same in $what", async ({ around, css = "" }) => {
+    await addCss(`.card { background: none; } #pic { ${css} }`);
+    await putInside(around);
+    const before = await shoot();
+    await pickAlone();
+    await expectSame(before, "with the player");
+  });
+
+  test("follows a fade of its container, at once or in a transition", async () => {
+    await addCss(`.card { background: none; } .faded { opacity: 0.2; }
+      .slowly { transition: opacity 0.2s; }`);
+    const change = (name: string, style = ""): Promise<void> =>
+      page.evaluate(
+        async (cls, css) => {
+          const card = document.querySelector<HTMLElement>(".card")!;
+          card.className = `card ${cls}`;
+          card.style.cssText = css;
+          await Promise.all(card.getAnimations().map((animation) => animation.finished));
+        },
+        name,
+        style,
+      );
+    const shown = await shoot();
+    await change("faded");
+    const faded = await shoot();
+    await change("", "opacity: 0");
+    const gone = await shoot();
+    await change("");
+    await pickAlone();
+    await change("faded");
+    await expectSame(faded, "faded by a class");
+    await change("", "opacity: 0");
+    await expectSame(gone, "faded out by its inline style");
+    await change("slowly");
+    await expectSame(shown, "after fading in, in a transition");
+    await change("slowly faded");
+    await expectSame(faded, "after fading, in a transition");
+  });
+
+  // What fades the player anyway depends on where it is: on the page, drawn inside
+  // the dialog, or, in one with a 3D transform, in the top layer by itself. This
+  // transform is 3D in name only, so the image looks as it would without.
+  test.for([
+    { where: "drawn in the dialog", css: "" },
+    {
+      where: "on top of the dialog",
+      css: "#box { transform: translateZ(1px); }",
+    },
+  ])("is faded once on the page and $where", async ({ css }) => {
+    await addCss(`html { opacity: 0.7; } body { opacity: 0.5; background: #fff; }
+      .card { background: none; }
+      #box { margin: 0; border: 0; padding: 20px; outline: 0; background: none;
+        opacity: 0.5; }
+      #box::backdrop { background: none; } #box div { opacity: 0.9; } ${css}`);
+    await page.evaluate(() => {
+      const inner = document.createElement("div");
+      inner.append(document.querySelector("#pic")!);
+      document.querySelector("#box")!.append(inner);
+    });
+    const open = (how: "show" | "showModal"): Promise<void> =>
+      page.evaluate((method) => {
+        const box = document.querySelector<HTMLDialogElement>("#box")!;
+        box.close();
+        box[method]();
+      }, how);
+    await open("show");
+    const onPage = await shoot();
+    await open("showModal");
+    const modal = await shoot();
+    await open("show");
+    await pickAlone();
+    await expectSame(onPage, "on the page");
+    await open("showModal");
+    await expectSame(modal, "in the modal dialog");
+    await open("show");
+    await expectSame(onPage, "back on the page");
+  });
+
+  test("is faded by nothing around it when it goes fullscreen itself", async () => {
+    await addCss(`.card { opacity: 0.3; background: none; } #pic { opacity: 0.5; }
+      #pic::backdrop { background: none; }`);
+    const fullscreen = (): Promise<void> =>
+      page.evaluate(() => document.querySelector("#pic")!.requestFullscreen());
+    const faded = await shoot();
+    await fullscreen();
+    const before = await shoot();
+    await page.evaluate(() => document.exitFullscreen());
+    await pickAlone();
+    await expectSame(faded, "on the page");
+    await fullscreen();
+    await expectSame(before, "in fullscreen");
+    await page.evaluate(() => document.exitFullscreen());
+    await expectSame(faded, "back on the page");
   });
 
   test("follows a class that turns and scales it, at once or in a transition", async () => {

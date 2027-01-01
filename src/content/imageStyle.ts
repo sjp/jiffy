@@ -4,10 +4,12 @@
 // not to a canvas in a shadow root. Both are replaced elements, though: given the
 // same computed values, a canvas lays its picture out inside its padding and
 // borders, fits it, clips it and filters it exactly as the img does.
+import type { HostPlace } from "./host";
 import { parentElementOrHost } from "./transformBox";
 
 /**
- * What is copied from the img, as computed. Percentages in these resolve against
+ * What is copied from the img, as computed; its opacity isn't, as that takes more
+ * than the img's own (see `shownOpacity`). Percentages in these resolve against
  * the element's own box, which for the canvas is the same as the img's; padding
  * percentages don't, but a computed padding is already in pixels.
  *
@@ -15,7 +17,6 @@ import { parentElementOrHost } from "./transformBox";
  * and `mask` can't be when their lists differ in length, and then read as "".
  */
 const COPIED = [
-  "opacity",
   "border-width",
   "border-style",
   "border-color",
@@ -92,6 +93,29 @@ export function mirrorStyle(img: Element, canvas: HTMLElement): () => void {
       canvas.style.setProperty(name, copyable(value));
     }
   };
+}
+
+/**
+ * The opacity for the overlay's canvas: the img's own times that of everything
+ * around it. Opacity isn't inherited, so an img in a faded card has a computed
+ * opacity of 1, and the overlay is outside that card.
+ *
+ * Only what doesn't fade the overlay by itself is counted, so the walk ends at
+ * the element the host is a child of: `place.within`, or else <html>. A host in
+ * the top layer in its own right is faded by nothing around it, and the img there
+ * by nothing outside `place.top`, which for that reason is the last one counted.
+ */
+export function shownOpacity(img: Element, place: HostPlace): number {
+  const end = place.within ?? document.documentElement;
+  let opacity = 1;
+  for (let node: Element | null = img; node && node !== end; node = parentElementOrHost(node)) {
+    const style = getComputedStyle(node);
+    // Applies to inline elements, unlike a transform, but not where there is no box.
+    const own = style.display === "contents" ? NaN : Number.parseFloat(style.opacity);
+    if (!Number.isNaN(own)) opacity *= own; // jsdom may leave it blank
+    if (node === place.top) break;
+  }
+  return opacity;
 }
 
 const ISOLATING_CONTAIN = /\b(paint|layout|strict|content)\b/;
