@@ -249,6 +249,7 @@ npm run typecheck       # TypeScript (no emit), sources and tests
 npm run test            # Unit tests
 npm run test:watch      # Unit tests, re-run on change
 npm run test:smoke      # Real-browser test (needs dist-chrome/)
+npm audit --omit=dev    # Known vulnerabilities in what ships
 npm run lint            # web-ext lint on dist-firefox/
 npm run lint:js         # oxlint, including type-aware rules
 npm run format          # oxfmt (write)

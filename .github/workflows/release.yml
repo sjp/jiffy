@@ -28,6 +28,9 @@ jobs:
       # The same gate CI runs, in the same order (its smoke job included, below
       # the build). A tag can be pushed from a branch that never went through CI,
       # so the release must not be the first time any of these are checked.
+      # CI's `npm audit` is the one check left out: its answer depends on the
+      # advisories of the day rather than on the code being released, so a new
+      # one, or a registry outage, could block a release that fixes something.
       - run: npm run typecheck
 
       - run: npm run format:check

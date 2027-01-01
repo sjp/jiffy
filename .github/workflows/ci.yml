@@ -37,6 +37,12 @@ jobs:
 
       - run: npm run build:chrome
 
+      # Fail on a known vulnerability in what ships to users. Development
+      # packages are left out: theirs often have no fix until an upstream
+      # release, and a check that is always red gets ignored. It runs last so
+      # that an advisory published overnight doesn't hide the results above.
+      - run: npm audit --omit=dev
+
   # The real-browser pass, kept out of the job above so a Chrome download can
   # never slow down (or flake) the fast gate. It builds the Chrome extension,
   # loads it in the oldest Chrome the manifest claims to support, and picks an
