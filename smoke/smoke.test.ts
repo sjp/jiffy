@@ -989,6 +989,8 @@ beforeAll(async () => {
     browser: "chrome",
     executablePath: resolved.executablePath,
     headless: process.env["JIFFY_SMOKE_HEADFUL"] !== "1",
+    // Scrollbars take up room that the image in a scrolling pane can't show in.
+    ignoreDefaultArgs: ["--hide-scrollbars"],
     enableExtensions: [extDir],
     // A path list is installed over CDP as `Extensions.loadUnpacked`, which
     // Chrome only answers on a browser-level target reached over the pipe
@@ -2080,6 +2082,8 @@ describe("an image the page has styled", () => {
       encoding: "base64",
       type: "png",
       clip: { x: 0, y: 0, width: 700, height: 500 },
+      // That would resize the page for a moment, which the player takes as a cue.
+      captureBeyondViewport: false,
     });
   };
   const useGif = (src: string): Promise<void> =>
@@ -2098,13 +2102,39 @@ describe("an image the page has styled", () => {
       while (innermost.firstElementChild) innermost = innermost.firstElementChild;
       innermost.append(pic);
     }, html);
-  /** Pick the image, and see through the bar to what it is over. */
-  async function pickAlone(): Promise<void> {
-    await pick(worker, page, pageUrl, "#pic");
+  /** See through the bar to what it is over. */
+  async function hideBar(): Promise<void> {
     const bar = (await findControl(page, isBar))!;
     await onNode(page, bar, (el) => {
       ((el.getRootNode() as ShadowRoot).host as HTMLElement).style.opacity = "0";
     });
+  }
+  /** Pick the image, and hide the bar. */
+  async function pickAlone(): Promise<void> {
+    await pick(worker, page, pageUrl, "#pic");
+    await hideBar();
+  }
+  /**
+   * The same for an image that is partly cut off: click it where it shows, and don't
+   * scroll the rest of it into view.
+   */
+  async function pickWhereSeen(): Promise<void> {
+    const spot = await page.evaluate(() => {
+      const pic = document.querySelector("#pic")!;
+      for (let y = 5; y < 500; y += 10) {
+        for (let x = 5; x < 700; x += 10) {
+          if (document.elementFromPoint(x, y) === pic) return { x, y };
+        }
+      }
+      return null;
+    });
+    expect(spot, "the image can be seen").not.toBeNull();
+    await armPick(worker, pageUrl);
+    await page.mouse.click(spot!.x, spot!.y);
+    await expect.poll(() => visibility(page, "#pic"), { timeout: READY_MS }).toBe("hidden");
+    await hideBar();
+    // Or things moving under the pointer would say that something has changed.
+    await page.mouse.move(690, 600);
   }
   async function expectSame(before: string, what: string, reach = 0): Promise<void> {
     const [count, first] = await compareShots(page, before, await shoot(), reach);
@@ -2299,6 +2329,270 @@ describe("an image the page has styled", () => {
     const before = await shoot();
     await pickAlone();
     await expectSame(before, "with the player");
+  });
+
+  // What cuts an image off, and along which edge, is up to the browser as well. The
+  // shadow and the outline have to go where the picture does, and stay where nothing
+  // cuts them.
+  const seenIn = (style: string): string => `<div style="width: 200px; height: 150px; ${style}">`;
+  test.for([
+    { around: seenIn("overflow: hidden") },
+    { around: seenIn("overflow: scroll; border: 7.5px solid red; padding: 9px") },
+    {
+      around: seenIn("overflow: auto; direction: rtl; border: 7px solid red; border-radius: 40px"),
+    },
+    { around: seenIn("overflow-x: clip; border-radius: 30px; overflow-clip-margin: 20px") },
+    { around: seenIn("overflow-y: clip; border-radius: 30px") },
+    {
+      around: seenIn(`overflow: clip; overflow-clip-margin: content-box 20px; padding: 10px;
+        border: 5px solid red; border-radius: 30px`),
+    },
+    { around: seenIn("contain: paint; border: 5px solid red; overflow-clip-margin: 20px") },
+    { around: seenIn("contain: content; border: 5px solid red; border-radius: 30px") },
+    { around: seenIn("content-visibility: auto") },
+    { around: seenIn("overflow: hidden; border-radius: 50%") },
+    {
+      around: seenIn(`overflow: hidden; border: 10px solid red; border-left-width: 30px;
+        border-radius: 50% 10px 90px / 20% 80px`),
+    },
+    { around: seenIn("clip-path: circle(farthest-side at 20% 30px)") },
+    {
+      around: seenIn("clip-path: inset(10px 20% round 30px 10px / 20px) content-box; padding: 5px"),
+    },
+    { around: seenIn("clip-path: ellipse(40% 30% at right 80px top 90px)") },
+    {
+      // A star, in a box.
+      around: `${seenIn(`clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%,
+        21% 91%, 32% 57%, 2% 35%, 39% 35%)`)}<div style="overflow: hidden; height: 120px">`,
+    },
+    // Edges between pixels.
+    { around: seenIn("overflow: hidden; width: 320px; height: 240px; margin: 3.37px 4.61px") },
+    // Turned and scaled, the box, the image or both.
+    { around: seenIn("overflow: hidden"), css: "rotate: 30deg" },
+    { around: seenIn("overflow: hidden; rotate: 20deg") },
+    { around: seenIn("overflow: hidden; scale: 1.3 -0.7; border-radius: 30px") },
+    {
+      around: seenIn("overflow: hidden") + seenIn("overflow: hidden; rotate: 30deg"),
+      css: "rotate: 30deg",
+    },
+    // Boxes that don't cut, whatever their style says, and some that do after all.
+    { around: '<a style="overflow: hidden; contain: paint">' },
+    { around: seenIn("overflow: hidden; display: contents") },
+    { around: seenIn("overflow: hidden; display: inline-block") },
+    { around: seenIn("display: table") + seenIn("display: table-row; overflow: hidden") },
+    { around: seenIn("display: table; overflow: auto; table-layout: fixed") },
+    { around: '<svg width="200" height="150"><foreignObject width="400" height="300">' },
+    {
+      around:
+        '<svg width="200" height="150" style="border: 10px solid red; padding: 10px">' +
+        '<foreignObject width="400" height="300">',
+    },
+    // The window takes over what <body> has, unless <html> has something already.
+    { around: "<div>", css: "} body { height: 200px; overflow: hidden;" },
+    { around: "<div>", css: "} html { overflow: auto; } body { height: 200px; overflow: hidden;" },
+    { around: "<div>", css: "} body { height: 200px; overflow: hidden; contain: paint;" },
+    // An image that is positioned only goes by the boxes it is positioned in.
+    { around: seenIn("overflow: hidden"), css: "position: absolute" },
+    { around: seenIn("overflow: hidden; position: relative"), css: "position: absolute" },
+    { around: seenIn("overflow: hidden; position: relative"), css: "position: fixed" },
+    { around: seenIn("overflow: hidden; will-change: transform"), css: "position: fixed" },
+    { around: seenIn("overflow: hidden; container-type: inline-size"), css: "position: fixed" },
+    { around: `${seenIn("overflow: hidden")}<div style="position: absolute">` },
+    {
+      around: `${seenIn("overflow: hidden")}<a style="transform: scale(2)">`,
+      css: "position: fixed",
+    },
+    {
+      around: `${seenIn("overflow: hidden")}<a style="filter: brightness(1)">`,
+      css: "position: fixed",
+    },
+    { around: seenIn("clip-path: circle(40%)"), css: "position: fixed" },
+  ])("is cut off the same within $around $css", async ({ around, css = "" }) => {
+    await addCss(`#pic { display: inline; outline: 6px solid #f0f;
+      box-shadow: 10px 10px 0 10px #000; ${css} }`);
+    await putInside(around);
+    const before = await shoot();
+    await pickWhereSeen();
+    await expectSame(before, "with the player", 1);
+  });
+
+  test("shows nothing outside a box that is smaller than it", async () => {
+    await addCss(`.card { background: none; } #pic { width: 200px; height: 200px; }`);
+    await putInside('<div style="overflow: hidden; width: 100px; height: 100px">');
+    const spots: Spot[] = [
+      [0.25, 0.25],
+      [0.75, 0.25],
+      [0.25, 0.75],
+    ];
+    const grey: Rgb = [128, 128, 128];
+    const before = await sampleSpots(page, "#pic", spots);
+    expect(before[0], "the image shows in the box").not.toEqual(grey);
+    expect(before.slice(1)).toEqual([grey, grey]);
+    await pickWhereSeen();
+    expect(await sampleSpots(page, "#pic", spots), "with the player").toEqual(before);
+  });
+
+  /** Shots of the page after each of `steps`, which act on it in order. */
+  async function shootEach(steps: (() => Promise<unknown>)[]): Promise<string[]> {
+    const shots: string[] = [];
+    for (const step of steps) {
+      await step();
+      shots.push(await shoot());
+    }
+    return shots;
+  }
+  /** Each of `steps` looks the same with the player up as it did before. */
+  async function expectSameSteps(steps: (() => Promise<unknown>)[]): Promise<void> {
+    const before = await shootEach(steps);
+    for (const [i, shot] of before.slice(1).entries()) {
+      expect(shot === before[i], `step ${i + 2} changes something`).toBe(false);
+    }
+    await steps[0]!();
+    await pickWhereSeen();
+    for (const [i, step] of steps.entries()) {
+      await step();
+      await expectSame(before[i]!, `step ${i + 1}`, 1);
+    }
+  }
+
+  const PANE_CSS = `#pic { display: block; margin: 250px 0 600px; box-shadow: 0 0 0 10px #000; }
+    .pane { width: 360px; height: 300px; overflow: auto; border: 5px solid #0a0; }`;
+  const scrollPane = (selector: string, top: number) => (): Promise<void> =>
+    page.evaluate(
+      (sel, y) => {
+        (document.querySelector(sel) ??
+          document.querySelector("x-pane")!.shadowRoot!.querySelector(sel))!.scrollTop = y;
+      },
+      selector,
+      top,
+    );
+
+  test("follows the pane it scrolls in, out of sight and back", async () => {
+    await addCss(`${PANE_CSS} .wide { width: 200px; height: 350px; } .open { overflow: visible; }`);
+    await putInside('<div class="pane">');
+    const setClass = (name: string) => (): Promise<void> =>
+      page.$eval(".pane", (pane, cls) => void (pane.className = `pane ${cls}`), name);
+    const scrollPage = (top: number) => (): Promise<void> =>
+      page.evaluate((y) => window.scrollTo(0, y), top);
+    await expectSameSteps([
+      async () => {
+        await scrollPage(0)();
+        await scrollPane(".pane", 100)();
+      },
+      scrollPane(".pane", 350),
+      scrollPane(".pane", 700), // nothing of it left
+      scrollPane(".pane", 220),
+      scrollPage(40),
+      setClass("wide"),
+      setClass("open"),
+      setClass(""),
+    ]);
+  });
+
+  // The bar isn't cut off with the image. It is kept on the screen instead.
+  test("can still be worked and closed with the image out of sight", async () => {
+    await useGif("/cat.gif");
+    await addCss(PANE_CSS);
+    await putInside('<div class="pane">');
+    await scrollPane(".pane", 250)();
+    await pickWhereSeen();
+    for (const [label, frame] of [
+      ["Next frame", 1],
+      ["Previous frame", 0],
+    ] as const) {
+      await scrollPane(".pane", 700)();
+      await settled();
+      expect(await pressControl(page, label)).toBe(true);
+      await scrollPane(".pane", 250)();
+      await settled();
+      expectFrame(await sampleImage(page, "#pic"), frame, `after ${label}`);
+    }
+    await scrollPane(".pane", 700)();
+    await settled();
+    expect(await pressControl(page, "Close")).toBe(true);
+    expect(await waitRestored(page, "#pic")).toBe(true);
+  });
+
+  test("follows a pane that scrolls inside a component", async () => {
+    await addCss("#pic { margin: 250px 0 600px; }");
+    await putInside("<x-pane>");
+    await page.evaluate(() => {
+      document.querySelector("x-pane")!.attachShadow({
+        mode: "open",
+      }).innerHTML = `<div class="pane" style="width: 300px; height: 300px; overflow: auto"><slot></slot></div>`;
+    });
+    await expectSameSteps([scrollPane(".pane", 100), scrollPane(".pane", 350)]);
+  });
+
+  // Drawn inside the dialog, which cuts it at its own edge, or on top of it, in one
+  // with a 3D transform, where nothing does.
+  test.for([
+    { where: "a dialog", css: "" },
+    { where: "a dialog the player is on top of", css: "transform: translateZ(1px);" },
+  ])("follows the pane it scrolls in within $where", async ({ css }) => {
+    await addCss(`${PANE_CSS} #box { margin: 20px; padding: 10px; height: 250px; overflow: auto;
+      ${css} } #box::backdrop { background: none; }`);
+    await page.evaluate(() => {
+      const box = document.querySelector<HTMLDialogElement>("#box")!;
+      box.innerHTML = '<div class="pane"></div>';
+      box.firstElementChild!.append(document.querySelector("#pic")!);
+      box.showModal();
+      (document.activeElement as HTMLElement).blur();
+    });
+    await expectSameSteps([
+      async () => {
+        await scrollPane("#box", 0)();
+        await scrollPane(".pane", 100)();
+      },
+      scrollPane(".pane", 350),
+      scrollPane("#box", 40),
+      scrollPane(".pane", 700),
+    ]);
+  });
+
+  test("slides with its carousel, and out of it", async () => {
+    await addCss(`.view { width: 340px; overflow: hidden; }
+      .track { display: flex; width: 1020px; } .track > * { flex: none; margin: 10px; }
+      .next { transform: translateX(-340px); } .slowly { transition: transform 1000s linear; }`);
+    await putInside('<div class="view"><div class="track">');
+    await page.$eval(".track", (track) => {
+      const other = document.createElement("div");
+      other.style.cssText = "width: 320px; height: 240px; background: #0a0";
+      track.append(other);
+    });
+    const slide =
+      (name: string, style = "") =>
+      (): Promise<void> =>
+        page.$eval(
+          ".track",
+          (track, cls, css) => {
+            track.className = `track ${cls}`;
+            (track as HTMLElement).style.cssText = css;
+          },
+          name,
+          style,
+        );
+    const [start, half, next] = await shootEach([
+      slide(""),
+      slide("", "transform: translateX(-170px)"),
+      slide("next"),
+    ]);
+    await slide("")();
+    await pickWhereSeen();
+    await slide("next")();
+    await expectSame(next!, "at once");
+    await slide("")();
+    await expectSame(start!, "back");
+    // Slowed down so far that it stands still, and then put halfway: there is no event
+    // for that, as there is none for any other moment of a transition.
+    await slide("next slowly")();
+    await settled();
+    await page.$eval(".track", (track) => {
+      track.getAnimations()[0]!.currentTime = 500_000;
+    });
+    await expectSame(half!, "halfway");
+    await page.$eval(".track", (track) => track.getAnimations()[0]!.finish());
+    await expectSame(next!, "at the end");
   });
 
   // The card has no background here, as the page's own colour has to show through
