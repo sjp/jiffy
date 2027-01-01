@@ -23,6 +23,15 @@ const BELOW_PX = 22;
 /** How far it keeps from the edges of the screen. */
 const EDGE_PX = 4;
 
+/**
+ * How long the toast is up before its text goes to screen readers. They are told
+ * of a live region's changes, not of what it holds when it appears, and browsers
+ * pass on what happened in the page in batches, so a region filled at once can
+ * look like one that came with its text. Long enough to be in a later batch, and
+ * too short to be noticed.
+ */
+const ANNOUNCE_DELAY_MS = 200;
+
 const TOAST_CSS = `
   .toast {
     display: flex;
@@ -38,6 +47,16 @@ const TOAST_CSS = `
     padding: 6px 10px;
     border-radius: 6px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  }
+  /* Out of sight, but not display: none, which would hide it from screen readers
+     too. Out of the flow, so it has no part in the toast's size. */
+  .announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .cancel {
     /* The host has pointer-events: none so the toast never eats page clicks;
@@ -128,22 +147,30 @@ export function showToast(
     anchor: img,
   });
 
+  // The toast is the ONLY report a pick or an export ever makes, so without a live
+  // region "Loading…", "Not an animated image" and "Frame copied" are visible-only
+  // and a screen-reader user gets silence. Polite, not assertive: none of these is
+  // worth interrupting for.
+  //
+  // It is apart from the text people see because it has to be there, empty, before
+  // it is given something to say (see ANNOUNCE_DELAY_MS), while the toast should
+  // show its text, and be measured with it, from the start.
+  const announcement = document.createElement("div");
+  announcement.className = "announcement";
+  announcement.setAttribute("role", "status");
+  announcement.setAttribute("aria-live", "polite");
+  announcement.setAttribute("aria-atomic", "true");
+  shadow.appendChild(announcement);
+
   const box = document.createElement("div");
   box.className = "toast";
   shadow.appendChild(box);
 
   // The message lives in its own node so the cancel button (a sibling) survives
-  // a set() — writing box.textContent directly would wipe the button.
-  //
-  // It is also the live region: the toast is the ONLY report a pick ever makes,
-  // so without this "Loading…", "Not an animated image" and the export
-  // confirmations are visible-only and a screen-reader user gets silence.
-  // Polite, not assertive — none of these is worth interrupting for — and on the
-  // label rather than the box so the ✕ appearing and going isn't re-announced.
+  // a set() — writing box.textContent directly would wipe the button. Hidden from
+  // screen readers, which would otherwise find the same words twice.
   const label = document.createElement("span");
-  label.setAttribute("role", "status");
-  label.setAttribute("aria-live", "polite");
-  label.setAttribute("aria-atomic", "true");
+  label.setAttribute("aria-hidden", "true");
   box.appendChild(label);
 
   /**
@@ -181,10 +208,24 @@ export function showToast(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let removed = false;
 
+  // Only the latest text is announced: a "Loading…" already replaced by then is
+  // old news.
+  let announcing = false;
+  const announce = (): void => {
+    const text = label.textContent;
+    // Writing the same text again could have it read out again.
+    if (announcing && announcement.textContent !== text) announcement.textContent = text;
+  };
+  const announceTimer = setTimeout(() => {
+    announcing = true;
+    announce();
+  }, ANNOUNCE_DELAY_MS);
+
   const dismiss = (): void => {
     if (removed) return;
     removed = true;
     if (timer != null) clearTimeout(timer);
+    clearTimeout(announceTimer);
     remove();
   };
 
@@ -192,6 +233,7 @@ export function showToast(
     if (removed) return;
     label.textContent = text;
     position(); // it depends on the size, and so on the text
+    announce();
     if (timer != null) clearTimeout(timer);
     timer = autoDismissMs != null ? setTimeout(dismiss, autoDismissMs) : undefined;
   };

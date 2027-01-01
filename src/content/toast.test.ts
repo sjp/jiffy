@@ -13,18 +13,22 @@ import { afterAll, describe, test } from "vitest";
 import { showToast } from "./toast.ts";
 
 // Fake timers: capture pending setTimeout callbacks keyed by id so we can
-// fire/clear them by hand; the toast only ever has one in flight at a time.
+// fire/clear them by hand. A toast has one to announce its text, from when it is
+// created, and then at most one to dismiss it, so they are kept apart by delay.
+const ANNOUNCE_MS = 200;
 let nextTimer = 1;
 const timers = new Map<number, () => void>();
+const announcements = new Map<number, () => void>();
 const realSetTimeout = globalThis.setTimeout;
 const realClearTimeout = globalThis.clearTimeout;
-(globalThis as { setTimeout: unknown }).setTimeout = (cb: () => void) => {
+(globalThis as { setTimeout: unknown }).setTimeout = (cb: () => void, ms: number) => {
   const id = nextTimer++;
-  timers.set(id, cb);
+  (ms === ANNOUNCE_MS ? announcements : timers).set(id, cb);
   return id;
 };
 (globalThis as { clearTimeout: unknown }).clearTimeout = (id: number) => {
   timers.delete(id);
+  announcements.delete(id);
 };
 /** Fire the timer with the given id (no-op if already cleared/fired). */
 const fire = (id: number) => {
@@ -33,8 +37,16 @@ const fire = (id: number) => {
   cb?.();
 };
 
+/** Let the time pass after which toasts are announced. */
+const passAnnounceDelay = () => {
+  const due = [...announcements.values()];
+  announcements.clear();
+  for (const cb of due) cb();
+};
+
 const hosts = () => Array.from(document.body.children).filter((el) => el.shadowRoot);
 const boxText = (host: Element) => host.shadowRoot?.querySelector(".toast")?.textContent ?? null;
+const region = (host: Element) => host.shadowRoot!.querySelector('[role="status"]')!;
 
 const toast = showToast(120, 40);
 const host = hosts()[0]!;
@@ -51,14 +63,14 @@ describe("a toast from creation to auto-dismiss", () => {
   });
 
   // The toast is the pick flow's only report, so a screen reader has to hear it.
-  // The region sits on the label, not the box, so the ✕ coming and going doesn't
-  // re-announce the message beside it.
-  test("the message is a live region", () => {
-    const label = host.shadowRoot!.querySelector("span")!;
-    assert.equal(label.getAttribute("role"), "status", "the message is a status region");
-    assert.equal(label.getAttribute("aria-live"), "polite", "announced politely, not assertively");
+  // The region is apart from the box, so the ✕ coming and going doesn't re-announce
+  // the message beside it.
+  test("the message has a live region", () => {
+    const live = region(host);
+    assert.equal(live.getAttribute("aria-live"), "polite", "announced politely, not assertively");
+    assert.equal(live.closest(".toast"), null, "it has no part in the toast's size");
     assert.equal(
-      label.getAttribute("aria-atomic"),
+      live.getAttribute("aria-atomic"),
       "true",
       "read whole, not just the changed words",
     );
@@ -146,6 +158,44 @@ test("re-setting cancels the previous timer (no stale dismissal)", () => {
   assert.equal(timers.size, 0, "re-setting without a delay clears the old timer");
   assert.equal(hosts().length, 1, "toast still on screen");
   toast3.dismiss();
+});
+
+// A screen reader is told when a live region changes, not what it held on arrival.
+test("a text is shown at once, and announced once the region has been there a while", () => {
+  const shown = showToast(0, 0);
+  const at = hosts().at(-1)!;
+  const spoken = region(at);
+  const changes = new window.MutationObserver(() => {});
+  changes.observe(spoken, { childList: true, characterData: true, subtree: true });
+
+  shown.set("Loading…");
+  assert.equal(boxText(at), "Loading…", "seen straight away");
+  assert.equal(spoken.textContent, "", "not in the region as it arrives");
+  shown.set("Frame copied", 2000);
+  passAnnounceDelay();
+  assert.equal(spoken.textContent, "Frame copied", "only the latest text is announced");
+  assert.equal(changes.takeRecords().length, 1, "in one change");
+
+  shown.set("Frame copied", 2000);
+  assert.equal(changes.takeRecords().length, 0, "the same text again is not repeated");
+  shown.set("Frame saved", 2000);
+  assert.equal(spoken.textContent, "Frame saved", "a later text needs no wait");
+  assert.equal(changes.takeRecords().length, 1);
+
+  const label = at.shadowRoot!.querySelector(".toast span")!;
+  assert.equal(label.getAttribute("aria-hidden"), "true", "the seen text isn't read as well");
+  shown.dismiss();
+});
+
+test("a toast dismissed before it is announced stays gone", () => {
+  const shown = showToast(0, 0);
+  const spoken = region(hosts().at(-1)!);
+  shown.set("Loading…");
+  shown.dismiss();
+  assert.equal(announcements.size, 0, "nothing is left waiting");
+  passAnnounceDelay();
+  assert.equal(spoken.textContent, "", "nothing is announced");
+  assert.equal(hosts().length, 0, "and it isn't back");
 });
 
 test("the cancel button is only present when onCancel is supplied", () => {

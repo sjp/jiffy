@@ -1600,6 +1600,65 @@ describe("the accessibility tree", () => {
     await page.keyboard.press("Escape");
     await expect.poll(menu).toEqual([]);
   });
+
+  // A live region is announced when it changes, so the text has to come after it.
+  test("has the message about a saved frame once, in a region that was there first", async () => {
+    const session = await chrome!.target().createCDPSession();
+    await mkdir(downloadsDir, { recursive: true });
+    await session.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: downloadsDir,
+    });
+    /** What the toast shows, its place, and what its region holds, at each change. */
+    await page.evaluate(() => {
+      const log: string[] = [];
+      const note = (host: Element): void => {
+        const { left, top } = host.getBoundingClientRect();
+        const text = (of: string) => host.shadowRoot!.querySelector(of)?.textContent;
+        log.push(`${text(".toast")} at ${left},${top}: ${text("[role=status]")}`);
+      };
+      new MutationObserver((records) => {
+        for (const host of records.flatMap((record) => [...record.addedNodes])) {
+          if (!(host instanceof Element) || !host.shadowRoot?.querySelector(".toast")) continue;
+          note(host);
+          new MutationObserver(() => note(host)).observe(host.shadowRoot, {
+            childList: true,
+            characterData: true,
+            subtree: true,
+          });
+        }
+      }).observe(document.body, { childList: true });
+      Object.assign(window, { toastLog: log });
+    });
+
+    await pressControl(page, "Settings");
+    for (const node of (await barNodes(page)).flat()) {
+      if (attr(node, "role") !== "menuitem") continue;
+      if (!(await onNode(page, node, (el) => el.textContent)).includes("Save frame")) continue;
+      await clickNode(page, node);
+      break;
+    }
+    const log = () => page.evaluate(() => (window as unknown as { toastLog: string[] }).toastLog);
+    await expect.poll(log, { timeout: READY_MS }).toHaveLength(2);
+    const { nodes } = await (await devtools(page)).send("Accessibility.getFullAXTree");
+    const said = nodes.filter(
+      (ax) => !ax.ignored && ax.role?.value === "StaticText" && ax.name?.value === "Frame saved",
+    );
+    expect(said).toHaveLength(1);
+    const parent = nodes.find((ax) => ax.nodeId === said[0]!.parentId);
+    expect(parent?.role?.value).toBe("status");
+    expect(parent?.properties).toContainEqual(
+      expect.objectContaining({
+        name: "live",
+        value: expect.objectContaining({ value: "polite" }),
+      }),
+    );
+
+    const [before, after] = (await log()) as [string, string];
+    expect(before).toMatch(/^Frame saved at [\d.]+,[\d.]+: $/);
+    expect(after, "it stays where it was").toBe(`${before}Frame saved`);
+    await session.detach();
+  });
 });
 
 // Jiffy styles what it adds with `<style>` elements, and whether a page's CSP
