@@ -87,6 +87,10 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- An image that the page changes while Jiffy is loading it, as carousels and
+  lazy-loaders do, plays the new picture. The old picture's animation used to
+  be put over the new one and stay there. An image removed from the page during
+  a load has the load cancelled and its "Loading…" message cleared.
 - `Space` presses the button that has the focus in the player bar, as it does
   everywhere else: it steps on **Next frame**, opens the ⚙ menu and closes the
   player on ✕. It used to play or pause whichever button was focused. It still

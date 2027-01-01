@@ -6,14 +6,16 @@
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
 
-import { describe, test } from "vitest";
+import { afterEach, beforeEach, describe, test } from "vitest";
 
 import { DecodeBudgetError, UnsupportedFormatError } from "../engine/types.ts";
 import { createController } from "./controller.ts";
 
+/** An image on the page: one that isn't there has nothing to be enhanced. */
 const imgWith = (src: string) => {
   const img = document.createElement("img");
   img.src = src;
+  document.body.appendChild(img);
   return img;
 };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -591,4 +593,468 @@ test("a throw from the engine still closes the frame source", async () => {
   assert.equal(closedHere, 1, "the frame source is closed when the engine fails");
   assert.equal(created, 0, "no overlay is created when the engine fails");
   assert.equal(engineCtrl.instances.size, 0, "a failed engine registers no instance");
+});
+
+// An image can change, move or go while its animation is still being fetched or
+// decoded. Each fetch and decode below is parked until the test settles it, and
+// everything a load attaches or opens is counted, so each case can end by
+// checking that nothing was left behind.
+describe("an image that changes while it loads", () => {
+  interface Parked {
+    url: string;
+    signal: AbortSignal;
+    resolve: () => void;
+    reject: (err: unknown) => void;
+  }
+  const A = "http://x/a.gif";
+  const B = "http://x/b.gif";
+  const C = "http://x/c.gif";
+
+  let fetches: Parked[];
+  let decodes: Parked[];
+  let opened: number;
+  let closed: number;
+  /** URL of each overlay put up, in order. */
+  let mounted: string[];
+  let observers: number;
+  /** Listeners currently on the image under test, and `popstate` ones on the window. */
+  let listeners: number;
+  let statuses: string[];
+  let frames: number;
+  let loadCtrl: ReturnType<typeof createController>;
+  let img: HTMLImageElement;
+  let undoSpies: Array<() => void>;
+
+  /** Keep `listeners` up to date with what is attached to `target`. */
+  const countListeners = (target: EventTarget, types: string[]) => {
+    const addEventListener = target.addEventListener.bind(target);
+    const removeEventListener = target.removeEventListener.bind(target);
+    target.addEventListener = (...args: Parameters<typeof addEventListener>) => {
+      if (types.includes(args[0])) listeners++;
+      addEventListener(...args);
+    };
+    target.removeEventListener = (...args: Parameters<typeof removeEventListener>) => {
+      if (types.includes(args[0])) listeners--;
+      removeEventListener(...args);
+    };
+    undoSpies.push(() => Object.assign(target, { addEventListener, removeEventListener }));
+  };
+
+  /** A parked step that, like the real ones, rejects as soon as it is aborted. */
+  const park = <T>(list: Parked[], url: string, signal: AbortSignal, value: () => T) =>
+    new Promise<T>((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      list.push({ url, signal, resolve: () => resolve(value()), reject });
+    });
+
+  beforeEach(() => {
+    fetches = [];
+    decodes = [];
+    opened = closed = observers = listeners = 0;
+    mounted = [];
+    statuses = [];
+    frames = 2;
+    undoSpies = [];
+    const RealObserver = globalThis.MutationObserver;
+    globalThis.MutationObserver = class extends RealObserver {
+      override observe(...args: Parameters<MutationObserver["observe"]>) {
+        observers++;
+        super.observe(...args);
+      }
+      override disconnect() {
+        observers--;
+        super.disconnect();
+      }
+    };
+    undoSpies.push(() => (globalThis.MutationObserver = RealObserver));
+    img = imgWith(A);
+    countListeners(img, ["load", "error"]);
+    countListeners(window, ["popstate"]);
+
+    const urls = new WeakMap<ArrayBuffer, string>();
+    loadCtrl = createController({
+      fetchBytes: (url: string, signal: AbortSignal) =>
+        park(fetches, url, signal, () => {
+          const bytes = new ArrayBuffer(8);
+          urls.set(bytes, url);
+          return bytes;
+        }),
+      decode: (bytes: ArrayBuffer, signal: AbortSignal) => {
+        const url = urls.get(bytes)!;
+        return park(decodes, url, signal, () => {
+          opened++;
+          return {
+            format: "GIF",
+            frames: Array.from({ length: frames }, (_, i) => ({ time: 100 * (i + 1), delay: 100 })),
+            source: {
+              width: 4,
+              height: 4,
+              frameCount: frames,
+              url,
+              withBitmap: () => undefined,
+              close: () => closed++,
+            },
+            duration: 100 * frames,
+            repeat: Infinity,
+          };
+        });
+      },
+      createEngine: () => ({ setRepeat: () => {} }),
+      createOverlay: (_img: unknown, _engine: unknown, source: { url: string }) => {
+        mounted.push(source.url);
+        return { canvas: document.createElement("canvas"), destroy: () => {} };
+      },
+      mountControls: () => () => {},
+    } as never);
+  });
+
+  afterEach(() => {
+    loadCtrl.teardownAll();
+    for (const undo of undoSpies) undo();
+    document.body.replaceChildren();
+  });
+
+  const start = () => loadCtrl.processImage(img, (s) => statuses.push(s));
+  /** Swap the picture, and have it arrive (or fail to). */
+  const swap = (url: string, event: "load" | "error" = "load") => {
+    img.src = url;
+    img.dispatchEvent(new window.Event(event));
+  };
+  const settle = async (list: Parked[]) => {
+    list.at(-1)!.resolve();
+    await flush();
+  };
+  /** Let the newest load through its fetch and its decode. */
+  const finish = async () => {
+    await settle(fetches);
+    await settle(decodes);
+  };
+  const fetched = () => fetches.map((f) => f.url);
+  /** Every load but the last was aborted, and the last wasn't. */
+  const assertOnlyLastLive = () =>
+    assert.deepEqual(
+      fetches.map((f) => f.signal.aborted),
+      fetches.map((_, i) => i < fetches.length - 1),
+      "only the superseded loads are aborted",
+    );
+  /** A player for `url`, and only it, is up and being watched. */
+  const assertPlaying = (url: string) => {
+    assert.deepEqual(mounted, [url], "only the picture on the page is played");
+    assert.deepEqual(statuses, ["loading", "ready"], "one continuous load, as the user sees it");
+    assert.equal(loadCtrl.instances.size, 1);
+    assert.equal(opened - closed, 1, "only the player's frame source is open");
+    assert.equal(observers, 1, "one removal watcher");
+    assert.equal(listeners, 3, "one pair of source listeners and one popstate listener");
+    loadCtrl.teardown(img);
+    assertIdle();
+  };
+  const assertIdle = () => {
+    assert.equal(loadCtrl.instances.size, 0, "no player is left");
+    assert.equal(opened, closed, "every frame source is closed");
+    assert.equal(observers, 0, "the removal watcher is detached");
+    assert.equal(listeners, 0, "every listener is removed");
+  };
+
+  test("a swap during the fetch restarts with the new picture", async () => {
+    const done = start();
+    swap(B);
+    assert.deepEqual(fetched(), [A, B], "the new picture is fetched straight away");
+    assertOnlyLastLive();
+    await flush();
+    await finish();
+    await done;
+    assertPlaying(B);
+  });
+
+  test("a swap during the decode restarts with the new picture", async () => {
+    const done = start();
+    await settle(fetches);
+    assert.equal(decodes.length, 1);
+    swap(B);
+    assert.equal(decodes[0]!.signal.aborted, true, "the old decode is aborted");
+    await finish();
+    await done;
+    assertPlaying(B);
+  });
+
+  test("several swaps in a row play only the last picture", async () => {
+    const done = start();
+    swap(B);
+    swap(C);
+    await settle(fetches);
+    swap("http://x/d.gif");
+    assert.deepEqual(fetched(), [A, B, C, "http://x/d.gif"]);
+    assertOnlyLastLive();
+    await finish();
+    await done;
+    assertPlaying("http://x/d.gif");
+  });
+
+  test("a swap away and back plays the original picture", async () => {
+    const done = start();
+    swap(B);
+    swap(A);
+    assert.deepEqual(fetched(), [A, B, A]);
+    await finish();
+    await done;
+    assertPlaying(A);
+  });
+
+  test("a swap undone before the other picture arrives changes nothing", async () => {
+    const done = start();
+    img.src = B;
+    swap(A);
+    await finish();
+    await done;
+    assert.deepEqual(fetched(), [A], "the load is left to finish");
+    assertPlaying(A);
+  });
+
+  // The new picture is on its way, but its `load` has yet to say so.
+  test("a swap that hasn't arrived is noticed before the old frames go up", async () => {
+    const done = start();
+    await settle(fetches);
+    img.src = B;
+    await settle(decodes);
+    assert.deepEqual(mounted, [], "the old picture's frames are not put up");
+    assert.deepEqual(fetched(), [A, B]);
+    assert.equal(closed, 1, "the old picture's frame source is closed");
+    img.dispatchEvent(new window.Event("load"));
+    assert.deepEqual(fetched(), [A, B], "its arrival doesn't restart the load again");
+    await finish();
+    await done;
+    assertPlaying(B);
+  });
+
+  test("a failure to load the old picture isn't reported for the new one", async () => {
+    const done = start();
+    img.src = B;
+    fetches[0]!.reject(new Error("HTTP 404"));
+    await flush();
+    assert.deepEqual(statuses, ["loading"]);
+    await finish();
+    await done;
+    assertPlaying(B);
+  });
+
+  test("a swap to a still picture reports that it isn't animated", async () => {
+    const done = start();
+    swap(B);
+    frames = 1;
+    await finish();
+    await done;
+    assert.deepEqual(statuses, ["loading", "not-animated"]);
+    assertIdle();
+  });
+
+  test("a swap to a broken url reports an error", async () => {
+    const done = start();
+    swap(B, "error");
+    assert.deepEqual(fetched(), [A, B]);
+    fetches[1]!.reject(new Error("HTTP 404"));
+    await done;
+    assert.deepEqual(statuses, ["loading", "error"]);
+    assertIdle();
+  });
+
+  // Picked before its own first picture had arrived: `currentSrc` is empty at
+  // that point, and may come back without the fragment `src` carries.
+  test("the first picture arriving doesn't restart the load", async () => {
+    img.src = `${A}#frag`;
+    let currentSrc = "";
+    Object.defineProperty(img, "currentSrc", { get: () => currentSrc });
+    const done = start();
+    currentSrc = A;
+    img.dispatchEvent(new window.Event("load"));
+    assert.equal(fetches.length, 1, "the load carries on");
+    assert.equal(fetches[0]!.signal.aborted, false);
+    await finish();
+    await done;
+    assertPlaying(`${A}#frag`);
+  });
+
+  // With `srcset` the browser chooses the picture, and Chrome doesn't say which
+  // one it chose until it has loaded. `src` is no more than a fallback.
+  describe("chosen from a srcset", () => {
+    let currentSrc: string;
+    beforeEach(() => {
+      currentSrc = "";
+      img.srcset = `${B} 2x`;
+      Object.defineProperty(img, "currentSrc", { get: () => currentSrc });
+      Object.defineProperty(img, "complete", { get: () => currentSrc !== "" });
+    });
+    const arrive = (url: string) => {
+      currentSrc = url;
+      img.dispatchEvent(new window.Event("load"));
+    };
+
+    test.for([A, B])("a first picture still loading is waited for (%s)", async (url) => {
+      const done = start();
+      assert.deepEqual(fetched(), [], "nothing is fetched on a guess");
+      arrive(url);
+      await flush();
+      assert.deepEqual(fetched(), [url]);
+      await finish();
+      await done;
+      assertPlaying(url);
+    });
+
+    test("a new choice still loading is waited for", async () => {
+      currentSrc = A;
+      const done = start();
+      await settle(fetches);
+      currentSrc = "";
+      await settle(decodes);
+      assert.deepEqual(mounted, []);
+      assert.deepEqual(fetched(), [A]);
+      arrive(B);
+      await finish();
+      await done;
+      assertPlaying(B);
+    });
+
+    test("the wait can be cancelled", async () => {
+      const done = start();
+      loadCtrl.teardown(img);
+      await done;
+      assert.deepEqual(fetched(), []);
+      assert.deepEqual(statuses, ["loading"]);
+      assertIdle();
+    });
+  });
+
+  test("the user can cancel before or after a restart", async () => {
+    const first = start();
+    loadCtrl.teardown(img);
+    await first;
+    assert.equal(fetches[0]!.signal.aborted, true);
+    assertIdle();
+
+    const second = start();
+    swap(B);
+    loadCtrl.teardown(img);
+    await second;
+    assert.ok(
+      fetches.every((f) => f.signal.aborted),
+      "the restarted load is aborted too",
+    );
+    assert.deepEqual(statuses, ["loading", "loading"], "a cancel reports nothing further");
+    swap(C);
+    assert.equal(fetches.length, 3, "a cancelled load no longer follows the image");
+    assertIdle();
+  });
+
+  test("a re-pick during a load leaves the load alone", async () => {
+    const done = start();
+    swap(B);
+    const again: string[] = [];
+    await loadCtrl.processImage(img, (s) => again.push(s));
+    assert.deepEqual(again, [], "the second pick puts up no message of its own");
+    assert.deepEqual(fetched(), [A, B]);
+    await finish();
+    await done;
+    assertPlaying(B);
+  });
+
+  // A pipeline that ignores its abort for a while must not act on the pick that
+  // replaced it when it does unwind.
+  test("a superseded load that finishes late stays silent", async () => {
+    const late: Array<(result: unknown) => void> = [];
+    let lateClosed = 0;
+    const lateCtrl = createController({
+      ...(deps as object),
+      decode: () => new Promise((resolve) => late.push(resolve)),
+    } as never);
+    const result = {
+      format: "GIF",
+      frames: [
+        { time: 100, delay: 100 },
+        { time: 200, delay: 100 },
+      ],
+      source: { close: () => lateClosed++ },
+      duration: 200,
+      repeat: Infinity,
+    };
+    void lateCtrl.processImage(img, (s) => statuses.push(s));
+    await flush();
+    swap(B);
+    await flush();
+    late[0]!(result);
+    await flush();
+    assert.equal(lateClosed, 1, "the late frame source is closed");
+    assert.equal(lateCtrl.instances.size, 0);
+    assert.deepEqual(statuses, ["loading"], "the newer load's message stays up");
+    late[1]!(result);
+    await flush();
+    assert.deepEqual(statuses, ["loading", "ready"]);
+    lateCtrl.teardownAll();
+  });
+
+  test("removing the image cancels its load", async () => {
+    const done = start();
+    img.remove();
+    await done;
+    assert.equal(fetches[0]!.signal.aborted, true);
+    assert.deepEqual(statuses, ["loading", "cancelled"]);
+    assertIdle();
+  });
+
+  test("one image's removal leaves another's load watched", async () => {
+    const other = imgWith(C);
+    const done = start();
+    const otherStatuses: string[] = [];
+    const otherDone = loadCtrl.processImage(other, (s) => otherStatuses.push(s));
+    img.remove();
+    await done;
+    assert.equal(observers, 1, "the watcher stays for the other load");
+    other.remove();
+    await otherDone;
+    assert.deepEqual(otherStatuses, ["loading", "cancelled"]);
+    assertIdle();
+  });
+
+  // The document's observer doesn't see into shadow roots.
+  test("an image removed from a shadow root gets no player", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    host.attachShadow({ mode: "open" }).appendChild(img);
+    const done = start();
+    img.remove();
+    await finish();
+    await done;
+    assert.deepEqual(mounted, []);
+    assert.deepEqual(statuses, ["loading", "cancelled"]);
+    assertIdle();
+  });
+
+  test("moving the image doesn't cancel its load", async () => {
+    const done = start();
+    const elsewhere = document.createElement("div");
+    document.body.appendChild(elsewhere);
+    img.remove();
+    elsewhere.appendChild(img);
+    await flush();
+    assert.equal(fetches[0]!.signal.aborted, false);
+    await finish();
+    await done;
+    assertPlaying(A);
+  });
+
+  test("an image already gone when its load would start is cancelled", async () => {
+    img.remove();
+    await start();
+    assert.deepEqual(fetches, []);
+    assert.deepEqual(statuses, ["cancelled"], "clears a message put up before the load");
+    assertIdle();
+  });
+
+  test("teardownAll during a load cancels it and clears its message", async () => {
+    const done = start();
+    swap(B);
+    loadCtrl.teardownAll();
+    await done;
+    assert.ok(fetches.every((f) => f.signal.aborted));
+    assert.deepEqual(statuses, ["loading", "cancelled"]);
+    assertIdle();
+  });
 });

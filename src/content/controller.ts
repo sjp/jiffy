@@ -11,13 +11,13 @@
 // bundle; the always-injected loader (./index) only ever sees this interface.
 //
 // DOM-lifecycle reconciliation: a debounced MutationObserver tears down a GIF's
-// player when its <img> leaves the document (lazy unmount, SPA route change),
-// reusing the idempotent registry + teardown so no rAF loop, listener or frame
-// source leaks. Because discovery is ON-DEMAND (the user picks GIFs via the
-// popup), the observer does NOT auto-enhance inserted GIFs — it only reconciles
-// removals.
-// The observer is attached lazily — only while ≥1 player is live — so a page
-// where the user picked and then closed everything carries zero observers.
+// player, or cancels its load, when its <img> leaves the document (lazy unmount,
+// SPA route change), reusing the idempotent registry + teardown so no rAF loop,
+// listener or frame source leaks. Because discovery is ON-DEMAND (the user picks
+// GIFs via the popup), the observer does NOT auto-enhance inserted GIFs — it
+// only reconciles removals.
+// The observer is attached lazily — only while ≥1 player is live or loading — so a
+// page where the user picked and then closed everything carries zero observers.
 import type { FrameSource } from "../engine/frameSource";
 import {
   DecodeBudgetError,
@@ -39,6 +39,8 @@ import type { Overlay } from "./overlay";
  *   too-large     — decode would exceed the memory budget
  *   unsupported   — an animated format this browser has no decoder for
  *   error         — genuine fetch/decode failure
+ *   cancelled     — stopped by something other than the user, such as the image
+ *                   leaving the page (clear the loading message)
  */
 export type ProcessStatus =
   | "loading"
@@ -46,7 +48,8 @@ export type ProcessStatus =
   | "not-animated"
   | "too-large"
   | "unsupported"
-  | "error";
+  | "error"
+  | "cancelled";
 /**
  * `detail` is a short human phrase the message may fold in: the decode's
  * estimated size for `too-large` ("~1.8 GB"), the format's name for
@@ -89,6 +92,19 @@ interface Instance {
   stopSourceWatch: () => void;
 }
 
+/** An image on its way to becoming an Instance. */
+interface Load {
+  /**
+   * Cancels the work. Aborting unwinds the fetch wait and breaks the decode loop
+   * (see throwIfAborted), so a cancel during a slow large-GIF load stops the
+   * work rather than just discarding its result.
+   */
+  ac: AbortController;
+  onStatus: StatusFn | undefined;
+  /** Detaches the source-change listeners. */
+  stopSourceWatch: () => void;
+}
+
 export interface Controller {
   /** Process one image through the pipeline (de-duplicated). */
   processImage(img: HTMLImageElement, onStatus?: StatusFn): Promise<void>;
@@ -96,14 +112,68 @@ export interface Controller {
   teardown(img: HTMLImageElement): void;
   /** Tear down everything. */
   teardownAll(): void;
-  /** Tear down any instance whose <img> has left the document. */
+  /** Tear down any instance, and cancel any load, whose <img> has left the document. */
   reconcile(): void;
   /** Live registry (exposed for tests). */
   readonly instances: ReadonlyMap<HTMLImageElement, Instance>;
 }
 
 /**
- * Was this rejection the user's own cancel? Matched on `name` rather than
+ * The URL of the picture `img` shows or is loading. `currentSrc` can be empty
+ * while a picture is on its way, which is when `src` stands in for it. Both are
+ * already resolved to absolute URLs.
+ */
+function sourceUrl(img: HTMLImageElement): string {
+  return img.currentSrc || img.src;
+}
+
+/**
+ * Has `img` moved on from `url`? Fragments are ignored: they never reach the
+ * server, so the bytes are the same, and a browser may drop one from
+ * `currentSrc` that `src` still carries — which would make an image picked
+ * before its first load look like it had changed once that load finished.
+ */
+function sourceChanged(img: HTMLImageElement, url: string): boolean {
+  return withoutFragment(sourceUrl(img)) !== withoutFragment(url);
+}
+
+function withoutFragment(url: string): string {
+  const hash = url.indexOf("#");
+  return hash < 0 ? url : url.slice(0, hash);
+}
+
+/**
+ * Is it too early to say which picture `img` will show? With `srcset` or a
+ * `<picture>` the browser chooses, and Chrome leaves `currentSrc` empty until
+ * its choice has loaded. `src` is then only a fallback, and often isn't there.
+ * A plain `src` is never in doubt.
+ */
+function undecided(img: HTMLImageElement): boolean {
+  return (
+    !img.currentSrc &&
+    !img.complete &&
+    (img.srcset !== "" || img.parentElement?.localName === "picture")
+  );
+}
+
+/** Resolves once `img` has loaded its picture, or failed to; rejects on abort. */
+function pictureArrived(img: HTMLImageElement, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const settle = (): void => {
+      img.removeEventListener("load", settle);
+      img.removeEventListener("error", settle);
+      signal.removeEventListener("abort", settle);
+      if (signal.aborted) reject(new DOMException("Aborted", "AbortError"));
+      else resolve();
+    };
+    img.addEventListener("load", settle);
+    img.addEventListener("error", settle);
+    signal.addEventListener("abort", settle);
+  });
+}
+
+/**
+ * Was this rejection a cancel of ours? Matched on `name` rather than
  * `instanceof DOMException` because the abort can be raised in the worker realm
  * (decodeInWorker) as well as here.
  */
@@ -113,23 +183,22 @@ function isAbort(err: unknown): boolean {
 
 export function createController(deps: PipelineDeps): Controller {
   const instances = new Map<HTMLImageElement, Instance>();
-  // In-flight loads, each paired with the AbortController that cancels it. Aborting
-  // unwinds the fetch wait and breaks the decode loop (see throwIfAborted), so a
-  // cancel during a slow large-GIF load stops the work rather than just discarding
-  // its result. teardown() is the single place that aborts.
-  const pending = new Map<HTMLImageElement, AbortController>();
+  // In-flight loads. An entry leaves only through endLoad(), which also detaches
+  // its listeners, so none outlive the load however it ends.
+  const pending = new Map<HTMLImageElement, Load>();
 
   // DOM-removal watcher, lazily attached. The observer + popstate listener exist
-  // ONLY while at least one player is live: with an empty registry reconcile()
-  // has nothing to do, so on the overwhelming majority of pages — where the user
+  // ONLY while at least one player is live or loading: otherwise reconcile() has
+  // nothing to do, so on the overwhelming majority of pages — where the user
   // never activates the extension — we install no MutationObserver and no
-  // listener at all. Started on the 0→1 instance transition, torn down on 1→0.
+  // listener at all. Started with the first load, torn down with the last player
+  // or load.
   let stopWatcher: (() => void) | null = null;
   const ensureWatching = (): void => {
     if (!stopWatcher) stopWatcher = startWatcher();
   };
   const stopWatchingIfIdle = (): void => {
-    if (stopWatcher && instances.size === 0) {
+    if (stopWatcher && instances.size === 0 && pending.size === 0) {
       stopWatcher();
       stopWatcher = null;
     }
@@ -137,23 +206,64 @@ export function createController(deps: PipelineDeps): Controller {
 
   async function processImage(img: HTMLImageElement, onStatus?: StatusFn): Promise<void> {
     if (instances.has(img) || pending.has(img)) return; // never double-process
-    const ac = new AbortController();
-    pending.set(img, ac);
-    // Identity, not presence: cancel-then-repick on the same <img> puts a second
-    // pipeline in the map before this one's abort rejection has unwound, and
-    // asking "is anything pending for this img?" would then hand the newer
-    // pipeline's entry to the older one — which would report the older one's
-    // failure and delete the newer one's registration, losing both loads.
-    const mine = (): boolean => pending.get(img) === ac;
+    // Nothing to play over: the image left the page while the player bundle was
+    // still on its way.
+    if (!img.isConnected) {
+      onStatus?.("cancelled");
+      return;
+    }
     onStatus?.("loading");
+    await load(img, onStatus);
+  }
+
+  // Run the pipeline for the picture `img` has right now. If the page swaps that
+  // picture before the player is up, this run is aborted and another one started
+  // for the new picture, under the same status callback: the user asked for the
+  // image they clicked, and still sees one continuous "Loading…". Settles once
+  // the runs it was replaced by have as well.
+  async function load(img: HTMLImageElement, onStatus: StatusFn | undefined): Promise<void> {
+    const url = sourceUrl(img);
+    const ac = new AbortController();
+    let restarted: Promise<void> | undefined;
+    const restart = (): void => {
+      endLoad(img)?.ac.abort();
+      restarted = load(img, onStatus);
+    };
+    const entry: Load = { ac, onStatus, stopSourceWatch: watchSource(img, url, restart) };
+    pending.set(img, entry);
+    ensureWatching();
+    // Identity, not presence: a restart, or cancel-then-repick on the same <img>,
+    // puts a second pipeline in the map before this one's abort rejection has
+    // unwound, and asking "is anything pending for this img?" would then hand the
+    // newer pipeline's entry to the older one — which would report the older
+    // one's failure and delete the newer one's registration, losing both loads.
+    const mine = (): boolean => pending.get(img) === entry;
+    // Is this run's outcome no longer wanted? Asked before acting on any outcome,
+    // because the events that normally end a run can lag behind the page: a
+    // swapped-in picture fires `load` only once it has arrived, and a removal
+    // inside a shadow root is out of the observer's sight.
+    const outdated = (): boolean => {
+      if (!mine()) return true;
+      if (!img.isConnected) {
+        cancelLoad(img);
+        return true;
+      }
+      if (undecided(img) || sourceChanged(img, url)) {
+        restart();
+        return true;
+      }
+      return false;
+    };
     try {
-      const url = img.currentSrc || img.src;
+      // If the picture turns out not to be `url`, the source watch, which was
+      // attached first, has already restarted the load by the time this settles.
+      if (undecided(img)) await pictureArrived(img, ac.signal);
       const bytes = await deps.fetchBytes(url, ac.signal);
       const { format, frames, source, duration, repeat } = await deps.decode(bytes, ac.signal);
 
-      // Torn down mid-flight (reconcile / teardownAll), or superseded by a newer
-      // pick of the same image: drop the frames silently.
-      if (!mine()) {
+      // Cancelled, superseded, or no longer the picture on the page: drop the
+      // frames without reporting anything about them.
+      if (outdated()) {
         source.close();
         return;
       }
@@ -193,7 +303,7 @@ export function createController(deps: PipelineDeps): Controller {
           format,
         );
         undo.push(teardownControls);
-        const stopSourceWatch = watchSource(img, url);
+        const stopSourceWatch = watchSource(img, url, () => teardown(img));
         undo.push(stopSourceWatch);
         instances.set(img, { engine, overlay, teardownControls, source, stopSourceWatch });
         undo.length = 0; // registered: teardown() owns the cleanup from here
@@ -207,18 +317,18 @@ export function createController(deps: PipelineDeps): Controller {
           }
         }
       }
-      ensureWatching(); // first live player → start watching for DOM removals
       onStatus?.("ready");
     } catch (err) {
       // One bad GIF shouldn't break the rest. Distinguish "not an animated image"
       // (expected — the user can click any <img>, and most images are static) from
       // a genuine failure so the feedback can be specific. Stay silent if torn
       // down mid-flight.
-      console.debug("[jiffy] skipping image", img.currentSrc || img.src, err);
-      // An abort is the user's own cancel, so it never gets a toast — checked
+      console.debug("[jiffy] skipping image", url, err);
+      // An abort is our own doing, so it never gets a toast — checked
       // independently of the map so a pipeline whose entry was already replaced
-      // still stays silent.
-      if (mine() && !isAbort(err)) {
+      // still stays silent. A failure to load a picture the page has since
+      // replaced says nothing about the one now there.
+      if (!isAbort(err) && !outdated()) {
         const status: ProcessStatus =
           err instanceof NotAnimatedError
             ? "not-animated"
@@ -237,18 +347,39 @@ export function createController(deps: PipelineDeps): Controller {
         onStatus?.(status, detail);
       }
     } finally {
-      if (mine()) pending.delete(img);
+      if (mine()) endLoad(img);
+      stopWatchingIfIdle(); // ended without a player → detach the watcher
     }
+    await restarted;
+  }
+
+  // Take an image's load out of the registry and detach its listeners. The caller
+  // decides whether the work needs aborting: a load that finished doesn't.
+  function endLoad(img: HTMLImageElement): Load | undefined {
+    const entry = pending.get(img);
+    entry?.stopSourceWatch();
+    pending.delete(img);
+    return entry;
+  }
+
+  // Cancel a load on the page's account rather than the user's. The user's own
+  // cancel takes its message down with it; here someone has to be told to.
+  function cancelLoad(img: HTMLImageElement): void {
+    const entry = pending.get(img);
+    teardown(img);
+    entry?.onStatus?.("cancelled");
   }
 
   function teardown(img: HTMLImageElement): void {
     // Abort first: if the image is still loading this cancels the fetch wait and
     // breaks the decode loop; if it's already a live instance there's no pending
-    // controller and this is a no-op.
-    pending.get(img)?.abort();
-    pending.delete(img);
+    // load and this is a no-op.
+    endLoad(img)?.ac.abort();
     const instance = instances.get(img);
-    if (!instance) return;
+    if (!instance) {
+      stopWatchingIfIdle();
+      return;
+    }
     instance.stopSourceWatch();
     instance.overlay.destroy();
     instance.teardownControls();
@@ -259,8 +390,7 @@ export function createController(deps: PipelineDeps): Controller {
   }
 
   function teardownAll(): void {
-    for (const ac of pending.values()) ac.abort();
-    pending.clear();
+    for (const img of pending.keys()) cancelLoad(img);
     for (const instance of instances.values()) {
       instance.stopSourceWatch();
       instance.overlay.destroy();
@@ -271,31 +401,39 @@ export function createController(deps: PipelineDeps): Controller {
     stopWatchingIfIdle(); // registry emptied → detach the watcher
   }
 
-  // Tear down players whose <img> is no longer in the document. Cheap (O(live
-  // players)) and idempotent, so it's safe to call from a noisy observer.
+  // Tear down players, and cancel loads, whose <img> is no longer in the
+  // document. Cheap (O(live players + loads)) and idempotent, so it's safe to
+  // call from a noisy observer. An element moved within one task is back in the
+  // document by the time the observer reports it, and is left alone.
   function reconcile(): void {
+    for (const img of pending.keys()) {
+      if (!img.isConnected) cancelLoad(img);
+    }
     for (const img of instances.keys()) {
       if (!img.isConnected) teardown(img);
     }
   }
 
-  // Watch one live player's <img> for a change of source, and return a stop fn.
+  // Watch the <img> of one player or load for a change of source, and return a
+  // stop fn.
   // reconcile() only catches an element leaving the document, but the element
   // commonly outlives the picture: carousels reuse one <img> and swap `src`,
   // lazy-loaders replace a placeholder with the real URL, `srcset` re-selects a
   // different candidate on resize, and SPAs rewrite `src` on a route change. The
   // overlay would go on painting the animation we decoded over a different image
-  // while the page's own <img> stays hidden, so the instance is torn down and the
-  // page gets its picture back.
+  // while the page's own <img> stays hidden, so a live instance is torn down and
+  // the page gets its picture back, and a load starts over on the new picture.
   //
   // `load`/`error` is the signal rather than a MutationObserver on `src`/`srcset`:
   // an attribute change fires before the browser has chosen a candidate, and
   // `currentSrc` — which is what a `<picture>` re-selection moves — is only
   // settled once the load has resolved. `error` counts too: a new source that
-  // fails to load still means the old frames are the wrong picture.
-  function watchSource(img: HTMLImageElement, url: string): () => void {
+  // fails to load still means the old frames are the wrong picture. Both also fire
+  // for the first picture of an image picked before it had finished loading, which
+  // is why the URL is compared.
+  function watchSource(img: HTMLImageElement, url: string, onChange: () => void): () => void {
     const onLoadEnd = (): void => {
-      if ((img.currentSrc || img.src) !== url) teardown(img);
+      if (sourceChanged(img, url)) onChange();
     };
     img.addEventListener("load", onLoadEnd);
     img.addEventListener("error", onLoadEnd);
@@ -306,7 +444,7 @@ export function createController(deps: PipelineDeps): Controller {
   }
 
   // Attach the DOM-removal watcher and return a stop fn. Called lazily by
-  // ensureWatching() once a player is live — never on an idle page.
+  // ensureWatching() once an image is picked — never on an idle page.
   function startWatcher(): () => void {
     // Coalesce a burst of mutations (infinite scroll, an SPA swapping a whole
     // subtree) into a single reconcile on the next microtask.

@@ -237,8 +237,8 @@ function onPickScroll(): void {
  * Build a status callback that drives a toast anchored at the given viewport
  * point. The toast is created lazily on the first status, so a pick that reports
  * nothing (such as one that turns a player back off) leaves nothing on screen;
- * the "Loading…" message clears when the overlay mounts, while the terminal
- * messages auto-dismiss.
+ * the "Loading…" message clears when the overlay mounts or the image leaves the
+ * page, while the terminal messages auto-dismiss.
  */
 function toastReporter(clientX: number, clientY: number, onCancel?: () => void): StatusFn {
   let toast: ReturnType<typeof showToast> | null = null;
@@ -257,6 +257,7 @@ function toastReporter(clientX: number, clientY: number, onCancel?: () => void):
         ensure().set("Loading…");
         break;
       case "ready":
+      case "cancelled":
         toast?.dismiss();
         break;
       case "not-animated":
@@ -525,7 +526,7 @@ export function init(): () => void {
   };
   browser.runtime.onMessage.addListener(onMessage);
   // The DOM-removal watcher that keeps the player set in sync with the live DOM
-  // is attached lazily by the controller once a GIF is actually enhanced, so an
+  // is attached lazily by the controller once a GIF is actually picked, so an
   // idle page installs nothing beyond this single message listener. teardownAll()
   // below also detaches that watcher if one is active.
   return () => {

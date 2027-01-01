@@ -206,6 +206,18 @@ test("a pick's status surfaces the matching toast", async () => {
   reset();
 });
 
+test("a load the page cut short takes its message down", async () => {
+  reset();
+  pickClick(imgWith("http://cdn.example/media/removed"));
+  await flush();
+  assert.ok(lastStatus);
+  lastStatus("loading");
+  assert.match(toastText(), /Loading…/);
+  lastStatus("cancelled");
+  assert.doesNotMatch(toastText(), /Loading…/, "the loading message is cleared");
+  reset();
+});
+
 // Card layouts stack a stretched link (or a caption gradient, or our own canvas
 // once the image is enhanced) over the image, so the click target is that
 // overlay and closest("img") sees nothing. The click POINT is hit-tested
