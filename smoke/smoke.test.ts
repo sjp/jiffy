@@ -78,6 +78,7 @@ import puppeteer, {
   TargetType,
   type Browser as PuppeteerBrowser,
   type CDPSession,
+  type Frame,
   type KeyInput,
   type Page,
   type WebWorker,
@@ -366,6 +367,55 @@ function framedHtml(src: string, sandboxed: boolean): string {
 `;
 }
 
+/**
+ * What people take for animated images but isn't one: a video that plays like a
+ * GIF, and a picture shown as a background, on a page with a background of its own.
+ * The videos have no source, which changes nothing about where they are. `/looks-like`
+ * is that page, `/looks-like?framed` just the video, for the frames in it.
+ */
+const GIF_LIKE_VIDEO = "<video loop muted playsinline></video>";
+const looksLikeHtml = (otherOrigin: string): string => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jiffy look-alikes fixture</title>
+<style>
+  body { margin: 0; height: 3000px; background: #808080 url(/cat.gif) no-repeat; }
+  video, .picture { display: block; width: 200px; height: 120px; margin: 10px; }
+  .picture, .hero, #lightbox { background: url(/cat.gif) center / cover; }
+  .hero { width: 100%; height: 300px; }
+  .hero + div { height: 100px; }
+  .card { width: 200px; height: 120px; background: #fff; }
+  iframe { width: 300px; height: 150px; border: 0; }
+  #component { display: block; width: 200px; }
+  #stacked { position: relative; width: 200px; height: 120px; }
+  #stacked > * { position: absolute; inset: 0; margin: 0; width: 200px; height: 120px; }
+  dialog, [popover] { border: 0; padding: 30px; }
+  #lightbox { width: 200px; height: 120px; }
+</style>
+</head>
+<body>
+  <div class="hero"></div><div id="empty"></div>
+  <video id="plain"></video>
+  <a id="link" href="#followed">${GIF_LIKE_VIDEO}</a>
+  <div id="picture" class="picture"></div>
+  <div id="stacked"><img src="/cat.gif" alt="under">${GIF_LIKE_VIDEO}</div>
+  <x-video id="component"></x-video>
+  <iframe id="same" src="/looks-like?framed"></iframe>
+  <iframe id="other" src="${otherOrigin}/looks-like?framed"></iframe>
+  <dialog id="modal">${GIF_LIKE_VIDEO}</dialog>
+  <dialog id="lightbox"></dialog>
+  <div id="pop" popover>${GIF_LIKE_VIDEO}</div>
+  <div id="full">${GIF_LIKE_VIDEO}</div>
+  <script>
+    document.querySelector("#component").attachShadow({ mode: "open" }).innerHTML =
+      '<video loop style="display: block; width: 200px; height: 120px"></video>';
+    document.querySelector("#component").shadowRoot.querySelector("video").muted = true;
+  </script>
+</body>
+</html>
+`;
+
 /** Requests for the GIF made by a script of some kind rather than an `<img>`. */
 const gifFetches: { query: string; origin: string | undefined }[] = [];
 
@@ -428,6 +478,16 @@ async function startServer(): Promise<{ server: Server; port: number }> {
     if (url.pathname === "/top-layer") {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(TOP_LAYER_HTML);
+      return;
+    }
+    if (url.pathname === "/looks-like") {
+      const { port } = server.address() as AddressInfo;
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(
+        url.searchParams.has("framed")
+          ? `<!doctype html><style>video { width: 200px; height: 120px; }</style>${GIF_LIKE_VIDEO}`
+          : looksLikeHtml(`http://localhost:${port}`),
+      );
       return;
     }
     if (url.pathname === "/swap") {
@@ -2251,6 +2311,222 @@ describe("a message beside the image", () => {
     await armPick(worker, pageUrl);
     await page.mouse.click(x, y);
     expectInside(await message("Couldn't load this image", x, y));
+  });
+});
+
+// Whether hit testing finds these, and whether the message about them can be seen
+// over a dialog or a fullscreen element, is the browser's doing.
+describe("a click on what only looks like an image", () => {
+  const VIDEO = "This is a video, not an animated image";
+  const BACKGROUND = "Background images aren't supported";
+  let page: Page;
+  let pageUrl: string;
+  let seen: Seen;
+  beforeEach(async () => {
+    pageUrl = `http://127.0.0.1:${port}/looks-like`;
+    page = await chrome!.newPage();
+    seen = watch(page);
+    await page.goto(pageUrl, { waitUntil: "load" });
+    await page.evaluate(() => {
+      const clicks: string[] = [];
+      Object.assign(window, { clicks });
+      document.addEventListener("click", (event) =>
+        clicks.push(event.defaultPrevented ? "prevented" : "click"),
+      );
+    });
+  });
+  afterEach(async () => {
+    expect(seen.pageErrors).toEqual([]);
+    await page.close();
+  });
+
+  const clicks = (): Promise<string[]> =>
+    page.evaluate(() => (window as unknown as { clicks: string[] }).clicks);
+  /**
+   * The messages on show in `frame`. One under a dialog isn't: it is hit-tested, for
+   * which its host has to take pointer events.
+   */
+  const messages = (frame: Page | Frame = page): Promise<string[]> =>
+    frame.evaluate(() => {
+      const within = (tree: Document | ShadowRoot): HTMLElement[] =>
+        [...tree.querySelectorAll<HTMLElement>("*")].flatMap((el) =>
+          el.shadowRoot ? [el, ...within(el.shadowRoot)] : [el],
+        );
+      return within(document).flatMap((host) => {
+        const box = host.shadowRoot?.querySelector(".toast");
+        if (!box) return [];
+        const r = box.getBoundingClientRect();
+        host.style.pointerEvents = "auto";
+        const top = host.shadowRoot!.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        host.style.pointerEvents = "none";
+        return box.contains(top) ? [box.textContent] : [`unseen: ${box.textContent}`];
+      });
+    });
+  const shows = (text: string, frame?: Page | Frame) =>
+    expect.poll(() => messages(frame), { timeout: 2000 }).toEqual([text]);
+  /** Long enough for a message to have come up. */
+  const showsNothing = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await messages()).toEqual([]);
+  };
+  /** Click the middle of `selector` with the real mouse, whatever is on top there. */
+  const clickOn = async (selector: string): Promise<void> => {
+    const { x, y } = await page.evaluate(async (sel) => {
+      const el = document.querySelector(sel)!;
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      // A frame from another site gets its clicks by where it was last drawn.
+      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    }, selector);
+    await page.mouse.click(x, y);
+  };
+  const pickMiss = async (selector: string): Promise<void> => {
+    await armPick(worker, pageUrl);
+    await clickOn(selector);
+  };
+
+  test("says it is a video, for a while, and the link around it is followed", async () => {
+    await pickMiss("#link video");
+    await shows(VIDEO);
+    expect(await clicks()).toEqual(["click"]);
+    expect(page.url()).toMatch(/#followed$/);
+    await expect.poll(() => messages(), { timeout: 5000 }).toEqual([]);
+    // The pick is over.
+    await page.click("#link video");
+    await showsNothing();
+  });
+
+  test("says backgrounds aren't supported", async () => {
+    await pickMiss("#picture");
+    await shows(BACKGROUND);
+    expect(await clicks()).toEqual(["click"]);
+  });
+
+  test.for([
+    { what: "the page's own background", selector: "#empty" },
+    { what: "a hero section", selector: ".hero" },
+    { what: "an ordinary video", selector: "#plain" },
+  ])("says nothing about $what", async ({ selector }) => {
+    await page.setViewport({ width: 1400, height: 1050 });
+    await pickMiss(selector);
+    expect(await clicks()).toEqual(["click"]);
+    await showsNothing();
+  });
+
+  test("says nothing about what is behind an opaque card, or can't be clicked", async () => {
+    await page.evaluate(() => {
+      document.querySelector("#picture")!.innerHTML = '<div class="card"></div>';
+      document.querySelector<HTMLElement>("#link video")!.style.pointerEvents = "none";
+    });
+    await pickMiss("#picture");
+    await showsNothing();
+    await pickMiss("#link video");
+    await showsNothing();
+  });
+
+  test("picks the image under a video", async () => {
+    await pickMiss("#stacked video");
+    await expect.poll(() => visibility(page, "#stacked img"), { timeout: READY_MS }).toBe("hidden");
+    expect(await messages()).toEqual([]);
+    expect(await clicks()).toEqual([]);
+  });
+
+  test("says nothing after Escape", async () => {
+    await armPick(worker, pageUrl);
+    await page.hover("#link video");
+    await page.keyboard.press("Escape");
+    await showsNothing();
+  });
+
+  test("finds a video in a component, muted by a script", async () => {
+    await pickMiss("#component");
+    await shows(VIDEO);
+  });
+
+  test.for(["#same", "#other"])("shows in the frame %s, and ends the pick", async (id) => {
+    const frame = (await (await page.$(id))!.contentFrame())!;
+    await pickMiss(id);
+    await shows(VIDEO, frame);
+    expect(await messages()).toEqual([]);
+    await page.click("#link video");
+    await showsNothing();
+  });
+
+  test.for([
+    { what: "in a modal dialog", id: "#modal", selector: "#modal video", text: VIDEO },
+    { what: "that is a modal dialog", id: "#lightbox", selector: "#lightbox", text: BACKGROUND },
+    { what: "in a popover", id: "#pop", selector: "#pop video", text: VIDEO },
+    { what: "in a fullscreen element", id: "#full", selector: "#full video", text: VIDEO },
+  ])("shows over one $what", async ({ id, selector, text }) => {
+    await page.evaluate(async (sel) => {
+      const el = document.querySelector<HTMLElement>(sel)!;
+      if (el instanceof HTMLDialogElement) el.showModal();
+      else if (el.popover) el.showPopover();
+      else await el.requestFullscreen();
+    }, id);
+    await pickMiss(selector);
+    await shows(text);
+    await expect.poll(() => messages(), { timeout: 5000 }).toEqual([]);
+  });
+
+  // The browser lets nothing outside a fullscreen video be clicked, so whether the
+  // message is over it is only to be seen: the text is the one bright thing there.
+  test("shows over one that is fullscreen", async () => {
+    await page.evaluate(() => document.querySelector("#full video")!.requestFullscreen());
+    await pickMiss("#full video");
+    const box = await page.waitForFunction(() => {
+      for (const el of document.querySelectorAll("*")) {
+        const r = el.shadowRoot?.querySelector(".toast")?.getBoundingClientRect();
+        if (r) return { x: r.x, y: r.y, width: r.width, height: r.height };
+      }
+      return false;
+    });
+    const clip = (await box.jsonValue()) as { x: number; y: number; width: number; height: number };
+    const shot = await page.screenshot({ encoding: "base64", type: "png", clip });
+    const bright = await page.evaluate(async (b64) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const ctx = new OffscreenCanvas(img.naturalWidth, img.naturalHeight).getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const { data } = ctx.getImageData(0, 0, img.naturalWidth, img.naturalHeight);
+      return data.filter((value, i) => i % 4 === 0 && value > 195).length;
+    }, shot);
+    expect(bright).toBeGreaterThan(100);
+  });
+
+  test("says nothing about a dialog clicked on its backdrop", async () => {
+    await page.evaluate(() => document.querySelector<HTMLDialogElement>("#lightbox")!.showModal());
+    await armPick(worker, pageUrl);
+    await page.mouse.click(5, 5);
+    await showsNothing();
+  });
+
+  test.for([
+    { what: "removed from a dialog that stays", remove: "#modal video" },
+    { what: "removed along with its dialog", remove: "#modal" },
+  ])("shows when what was clicked is $what", async ({ remove }) => {
+    await page.evaluate((sel) => {
+      const dialog = document.querySelector<HTMLDialogElement>("#modal")!;
+      dialog.style.width = "300px";
+      dialog.style.height = "200px";
+      dialog.showModal();
+      dialog.addEventListener("click", () => document.querySelector(sel)!.remove());
+    }, remove);
+    await pickMiss("#modal video");
+    await shows(VIDEO);
+    await expect.poll(() => messages(), { timeout: 5000 }).toEqual([]);
+  });
+
+  test("shows when the click closes the dialog", async () => {
+    await page.evaluate(() => {
+      const dialog = document.querySelector<HTMLDialogElement>("#modal")!;
+      dialog.showModal();
+      dialog.addEventListener("click", () => dialog.close());
+    });
+    await pickMiss("#modal video");
+    await shows(VIDEO);
   });
 });
 
