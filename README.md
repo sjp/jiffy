@@ -32,7 +32,7 @@ Prefer to build it yourself? See [Building from source](#building-from-source).
 
 </div>
 
-> ▶️ If the video above doesn't play, [watch the demo](https://github.com/user-attachments/assets/61902889-da8f-418c-a083-5dd1d66df0e9) directly.
+> ▶️ If the video above doesn't play, [watch the copy in this repository](assets/demo.mp4).
 
 ## Usage
 
@@ -196,13 +196,15 @@ manifest, through the `data_collection_permissions` declaration AMO expects —
 which is also what sets the Firefox 142 floor, since earlier releases don't
 accept that key.
 
-Sites can't tell that you have it, either. The two bundles Jiffy loads once you
-pick an image have to be reachable from the page, and in Chrome anything served
-from an extension normally sits at a fixed address that any site could ask for —
-so it hands these out from a random per-session address instead
-(`use_dynamic_url`). Firefox already gives every profile its own address. Neither
-build offers them to anything but a page Jiffy can be used on — `http`, `https`,
-or a local `file:` page you've allowed it on.
+Sites can't tell that you have it until you use it on them. From then on, a page
+that looks can notice that the image you picked is hidden, and that the player
+was added. The two bundles Jiffy loads once you pick an image have to be
+reachable from the page, and in Chrome anything served from an extension
+normally sits at a fixed address that any site could ask for — so it hands these
+out from a random per-session address instead (`use_dynamic_url`). Firefox
+already gives every profile its own address. Neither build offers them to
+anything but a page Jiffy can be used on — `http`, `https`, or a local `file:`
+page you've allowed it on.
 
 ## Building from source
 
@@ -292,11 +294,11 @@ in the current stable Chrome instead, as a weekly workflow does
 notice a change in Chrome that breaks Jiffy. Chrome for Testing has no
 linux-arm64 build as old as the minimum version, so on that platform use the
 stable channel or a local browser:
-`JIFFY_SMOKE_CHROME=/usr/bin/chromium npm run test:smoke`. Add `JIFFY_SMOKE_HEADFUL=1` to watch it run. It is a Vitest test
-too, in `smoke/smoke.test.ts`, with its own `vitest.smoke.config.ts` so that
-`npm test` never needs a browser. Its tests run in order as the steps of one
-session, each on the page the one before left behind, so `-t` can't pick out a
-single step.
+`JIFFY_SMOKE_CHROME=/usr/bin/chromium npm run test:smoke`. Add
+`JIFFY_SMOKE_HEADFUL=1` to watch it run. It is a Vitest test too, in
+`smoke/smoke.test.ts`, with its own `vitest.smoke.config.ts` so that `npm test`
+never needs a browser. Its tests run in order as the steps of one session, each
+on the page the one before left behind, so `-t` can't pick out a single step.
 
 ### Load your local build
 
