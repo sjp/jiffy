@@ -2201,6 +2201,34 @@ describe("an image the page has styled", () => {
     },
   );
 
+  // Which elements a transform has an effect on is the browser's to say, and their
+  // computed style doesn't tell: it is the same where there is none.
+  test.for([
+    { around: '<a style="rotate: 45deg">' },
+    { around: '<a style="transform: rotate(45deg)">' },
+    { around: '<a style="scale: 1.5"><span style="display: contents; rotate: 45deg">' },
+    { around: '<ruby style="rotate: 45deg">' },
+    { around: '<a style="perspective: 200px">', css: "rotate: 20deg;" },
+    { around: '<a style="display: inline-block; rotate: 20deg">' },
+    {
+      around: `<svg width="400" height="300"><g style="rotate: 10deg">
+        <foreignObject x="60" width="340" height="260">`,
+    },
+  ])("looks the same within $around", async ({ around, css = "" }) => {
+    await addCss(`#pic { display: inline; border-radius: 40px 0; ${css} }`);
+    await page.evaluate((html) => {
+      const pic = document.querySelector("#pic")!;
+      const card = pic.parentElement!;
+      card.innerHTML = html;
+      let innermost: Element = card;
+      while (innermost.firstElementChild) innermost = innermost.firstElementChild;
+      innermost.append(pic);
+    }, around);
+    const before = await shoot();
+    await pickAlone();
+    await expectSame(before, "with the player", 1);
+  });
+
   test("follows a class that turns and scales it, at once or in a transition", async () => {
     await addCss(`.turned { rotate: 30deg; scale: 0.6 -0.8; }
       .slowly { transition: rotate 0.2s, scale 0.2s; }`);
