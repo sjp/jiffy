@@ -158,6 +158,11 @@ still work while the bar has focus. The same list is on the bar itself: press
   of the page as components whose insides are hidden from the rest of the page.
   Jiffy looks inside the open kind, but not the closed kind, so clicking an
   image inside a closed one doesn't pick it.
+- **Videos and background images can't be picked.** Many "GIFs" on the web are
+  really silent, looping videos, and some are pictures shown as a CSS background.
+  Jiffy plays neither. Click one and it tells you so, unless it looks like an
+  ordinary video or like part of the page's decoration: then the click just ends
+  the pick, as it does on an empty part of the page.
 - **A still image opened on its own has nothing to play.** Open a static PNG,
   WebP or AVIF directly and click the toolbar button, and Jiffy reports "Not an
   animated image" instead of entering pick mode.

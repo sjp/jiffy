@@ -14,7 +14,8 @@
 // (the access `activeTab` grants when the toolbar button is clicked) and then
 // sends PICK_GIF, which enters a one-shot "pick mode": the next click on an <img>
 // enhances it (or tears it down if already enhanced); Esc or clicking anything
-// else cancels. Only images the user opts into spin up an engine/overlay/controls.
+// else cancels, with a word about why if it was a video or a background that looks
+// like an animated image. Only images the user opts into spin up an engine/overlay/controls.
 //
 // Because injection is per-click, the same frame can be handed this file again on
 // the next pick — the bootstrap at the bottom makes the second and later
@@ -39,7 +40,8 @@ import type { PickEndedRequest } from "../messages";
 import type { Controller, StatusFn } from "./controller";
 import { createHighlight } from "./highlight";
 import type { Highlight } from "./highlight";
-import { findImageAtPoint } from "./pick";
+import { findImageAtPoint, findUnsupportedAtPoint } from "./pick";
+import type { Unsupported } from "./pick";
 import { showToast } from "./toast";
 
 /** The slice of the player bundle this loader drives. */
@@ -406,6 +408,15 @@ function onPickVisibilityChange(): void {
 }
 
 /**
+ * Whether the click has a pointer position. Keyboard-activated clicks (Enter on a
+ * focused link) report (0, 0) instead; hit-testing there would find whatever happens
+ * to sit in the top-left corner of the viewport.
+ */
+function hasPoint(event: MouseEvent): boolean {
+  return event.detail > 0 || event.clientX !== 0 || event.clientY !== 0;
+}
+
+/**
  * Which image did this click mean? The point the user aimed at is the honest
  * answer — an image is very often covered by a stretched link or a caption
  * gradient, which the click target can't see past, and an image Jiffy has
@@ -413,10 +424,7 @@ function onPickVisibilityChange(): void {
  * fallback for clicks that carry no usable pointer position.
  */
 function pickTarget(event: MouseEvent): HTMLImageElement | null {
-  // Keyboard-activated clicks (Enter on a focused link) report (0, 0) rather
-  // than a pointer position; hit-testing there would pick whatever happens to
-  // sit in the top-left corner of the viewport.
-  if (event.detail > 0 || event.clientX !== 0 || event.clientY !== 0) {
+  if (hasPoint(event)) {
     const hit = imageAtPoint(event.clientX, event.clientY);
     if (hit) return hit;
   }
@@ -459,6 +467,34 @@ function onPickTouchStart(event: TouchEvent): void {
   if (touch && imageAtPoint(touch.clientX, touch.clientY)) event.stopPropagation();
 }
 
+const UNSUPPORTED_TEXT: Record<Unsupported["kind"], string> = {
+  video: "This is a video, not an animated image",
+  background: "Background images aren't supported",
+};
+
+/**
+ * Say why a click that found no image did nothing, if it landed on something that
+ * looks like one. Anywhere else it was most likely meant to cancel, so say nothing.
+ *
+ * What was clicked is settled now, but the message waits for the page to have dealt
+ * with the click, which it may do by removing the element or closing the dialog it
+ * is in. The message then goes with the nearest thing around the click that is still
+ * there, so that it can be seen.
+ */
+function explainMiss(event: MouseEvent): void {
+  if (!hasPoint(event)) return;
+  const { clientX, clientY } = event;
+  const found = findUnsupportedAtPoint(clientX, clientY);
+  if (!found) return;
+  const around = [found.el, ...event.composedPath()];
+  setTimeout(() => {
+    const anchor = around.find(
+      (node): node is Element => node instanceof Element && node.getClientRects().length > 0,
+    );
+    showToast(clientX, clientY, undefined, anchor).set(UNSUPPORTED_TEXT[found.kind], 3000);
+  }, 0);
+}
+
 function onPickClick(event: MouseEvent): void {
   const img = pickTarget(event);
   // Clicking anything that isn't an image (empty space, a link, a button): just
@@ -466,6 +502,7 @@ function onPickClick(event: MouseEvent): void {
   // link still navigates and a button still presses.
   if (!img) {
     endPick();
+    explainMiss(event);
     return;
   }
   // Landing on an image: consume the click so it doesn't reach the page (a link

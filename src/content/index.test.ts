@@ -6,7 +6,7 @@
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
 
-import { describe, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, test, vi } from "vitest";
 
 import type { StatusFn } from "./controller.ts";
 import {
@@ -344,6 +344,106 @@ test("an image under an overlay is still picked", async () => {
 
   delete doc.elementsFromPoint;
   reset();
+});
+
+// Many "GIFs" are videos, and some are backgrounds. Which ones count is for
+// pick.test.ts; this is about when the message shows, and where.
+describe("a click on what only looks like an image", () => {
+  const withBox = <T extends Element>(el: T): T => {
+    el.getBoundingClientRect = () => ({ width: 200, height: 100, top: 0, left: 0 }) as DOMRect;
+    el.getClientRects = () => (el.isConnected ? [{}] : []) as unknown as DOMRectList;
+    return el;
+  };
+  const doc = document as unknown as { elementsFromPoint?: () => Element[] };
+  let gifLike: HTMLVideoElement;
+  let wrapper: HTMLElement;
+  beforeEach(() => {
+    reset();
+    gifLike = withBox(document.createElement("video"));
+    gifLike.loop = true;
+    gifLike.muted = true;
+    wrapper = withBox(document.createElement("div"));
+    wrapper.append(gifLike);
+    document.body.append(wrapper);
+    doc.elementsFromPoint = () => [gifLike, wrapper, document.body];
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    delete doc.elementsFromPoint;
+    exitPickMode();
+    reset();
+  });
+  const click = (at: MouseEventInit = { clientX: 40, clientY: 60 }) => {
+    const event = new window.MouseEvent("click", { bubbles: true, cancelable: true, ...at });
+    gifLike.dispatchEvent(event);
+    return event;
+  };
+
+  test("says it is a video, for a while, and leaves the click to the page", () => {
+    vi.useFakeTimers();
+    let reached = false;
+    wrapper.addEventListener("click", () => (reached = true));
+    enterPickMode();
+    const event = click();
+    assert.equal(isPicking(), false);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(reached, true);
+    vi.advanceTimersByTime(1000);
+    assert.match(toastText(), /This is a video, not an animated image/);
+    assert.equal(toastCancel(), null, "there is nothing to cancel");
+    vi.advanceTimersByTime(3000);
+    assert.doesNotMatch(toastText(), /video/);
+  });
+
+  test("says backgrounds aren't supported", async () => {
+    wrapper.style.cssText = 'background: url("http://x/a.gif") no-repeat';
+    doc.elementsFromPoint = () => [wrapper, document.body];
+    enterPickMode();
+    click();
+    await flush();
+    assert.match(toastText(), /Background images aren't supported/);
+  });
+
+  test("an image anywhere under it is picked, without a message", async () => {
+    const img = withBox(imgWith("http://x/under.gif"));
+    document.body.append(img);
+    doc.elementsFromPoint = () => [gifLike, wrapper, img, document.body];
+    enterPickMode();
+    assert.equal(click().defaultPrevented, true);
+    await flush();
+    assert.equal(picked, img);
+    assert.doesNotMatch(toastText(), /video/);
+  });
+
+  test("the message outlives an element the page removes, and still goes away", () => {
+    vi.useFakeTimers();
+    gifLike.addEventListener("click", () => wrapper.remove());
+    enterPickMode();
+    click();
+    vi.advanceTimersByTime(1000);
+    assert.match(toastText(), /This is a video/);
+    vi.advanceTimersByTime(3000);
+    assert.doesNotMatch(toastText(), /video/);
+  });
+
+  test("Escape, the time limit and a click without a position say nothing", () => {
+    vi.useFakeTimers();
+    enterPickMode();
+    gifLike.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    vi.advanceTimersByTime(1000);
+    assert.doesNotMatch(toastText(), /video/);
+    enterPickMode();
+    vi.advanceTimersByTime(60_500);
+    assert.equal(isPicking(), false);
+    assert.doesNotMatch(toastText(), /video/);
+    enterPickMode();
+    click({});
+    assert.equal(isPicking(), false);
+    vi.advanceTimersByTime(1000);
+    assert.doesNotMatch(toastText(), /video/, "such as Enter on a link");
+  });
 });
 
 // The crosshair says Jiffy is armed but not what it's aimed at, which on a dense

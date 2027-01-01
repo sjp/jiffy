@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 import { test } from "vitest";
 
-import { findImageAtPoint, findImageInStack } from "./pick.ts";
+import { findImageAtPoint, findImageInStack, findUnsupportedAtPoint } from "./pick.ts";
 
 /** An element with a real box, since jsdom measures everything as 0×0. */
 const sized = <T extends Element>(el: T, width = 200, height = 100): T => {
@@ -117,4 +117,126 @@ test("findImageAtPoint drives the document", () => {
   // Anything that can't hit-test (jsdom, an old engine) yields nothing rather
   // than throwing — the caller falls back to the click target.
   assert.equal(findImageAtPoint(40, 60, {}), null, "no elementsFromPoint → null");
+});
+
+// ---- what isn't an image, but looks like one --------------------------------
+
+/** What is found at a point with `stack` under it, all of it in the page. */
+const unsupported = (...stack: Element[]) => {
+  document.body.replaceChildren(
+    ...stack.filter((el) => el.localName !== "body" && el.localName !== "html"),
+  );
+  return findUnsupportedAtPoint(10, 10, { elementsFromPoint: () => stack });
+};
+const video = (props: Partial<HTMLVideoElement> = { loop: true, muted: true }) =>
+  Object.assign(sized(document.createElement("video")), props);
+/** An element showing `image` as its background, which is fitted to it by default. */
+const background = (image: string, css = "background-size: cover", width = 200, height = 100) => {
+  const el = sized(document.createElement("div"), width, height);
+  el.style.cssText = css;
+  el.style.backgroundImage = image;
+  return el;
+};
+const GIF_URL = 'url("http://x/a.gif")';
+
+test("a video counts only if it plays like a GIF", () => {
+  const found = (props: Partial<HTMLVideoElement>) => unsupported(video(props))?.kind ?? null;
+  assert.equal(found({ loop: true, muted: true }), "video");
+  assert.equal(found({ autoplay: true, muted: true }), "video");
+  assert.equal(found({ loop: true, defaultMuted: true }), "video", "muted by its attribute");
+  assert.equal(found({ loop: true, autoplay: true }), null, "it has sound");
+  assert.equal(found({ muted: true }), null, "it waits to be played, once");
+  assert.equal(found({}), null);
+});
+
+test("a background counts only if it shows a picture", () => {
+  const found = (...args: Parameters<typeof background>) =>
+    unsupported(background(...args))?.kind ?? null;
+  assert.equal(found(GIF_URL), "background");
+  assert.equal(found('url("http://x/media/123?as=x.jpg")'), "background", "it could be anything");
+  assert.equal(found(`linear-gradient(red, blue), ${GIF_URL}`), "background", "under a scrim");
+  assert.equal(found('url("data:image/gif;base64,R0lGOD")'), "background");
+  assert.equal(found(GIF_URL, "background-repeat: no-repeat"), "background");
+
+  assert.equal(found("none"), null);
+  assert.equal(found("linear-gradient(red, blue)"), null);
+  for (const still of ["http://x/a.jpg", "http://x/a.JPEG?w=1", "http://x/a.svg#b"]) {
+    assert.equal(found(`url("${still}")`), null, still);
+  }
+  assert.equal(found('url("data:image/svg+xml,<svg/>")'), null);
+  assert.equal(found(GIF_URL, ""), null, "a repeating tile");
+  assert.equal(
+    found(GIF_URL, "background-repeat: no-repeat; background-size: 20px"),
+    null,
+    "an icon in something bigger",
+  );
+  assert.equal(found(GIF_URL, undefined, 200, 40), null, "a button");
+  assert.equal(found(GIF_URL, undefined, 1400, 500), null, "a section of the page");
+});
+
+test("the page's own background is not a picture, and hides nothing", () => {
+  const { body, documentElement: html } = document;
+  for (const el of [body, html]) {
+    sized(el);
+    el.style.cssText = `background: white ${GIF_URL} no-repeat`;
+  }
+  assert.equal(unsupported(body, html), null);
+  const behind = video();
+  assert.equal(unsupported(body, behind, html)?.el, behind);
+  for (const el of [body, html]) el.removeAttribute("style");
+});
+
+test("a background is only where its element is", () => {
+  const dialog = background(GIF_URL);
+  document.body.replaceChildren(dialog);
+  const hitTester = { elementsFromPoint: () => [dialog] };
+  assert.ok(findUnsupportedAtPoint(190, 90, hitTester));
+  assert.equal(findUnsupportedAtPoint(400, 90, hitTester), null, "on a dialog's backdrop");
+});
+
+test("the topmost that can be seen is the one found", () => {
+  const movie = video();
+  const picture = background(GIF_URL);
+  assert.equal(unsupported(div(), movie, picture)?.el, movie);
+  assert.equal(unsupported(picture, movie)?.el, picture);
+
+  const card = div();
+  card.style.backgroundColor = "white";
+  assert.equal(unsupported(card, movie), null, "behind an opaque card");
+  card.style.backgroundColor = "rgba(0, 0, 0, 0.5)";
+  assert.equal(unsupported(card, movie)?.el, movie, "under a scrim");
+  card.style.cssText = "background-color: black; opacity: 0.5";
+  assert.equal(unsupported(card, movie)?.el, movie, "under another kind of scrim");
+
+  assert.equal(unsupported(video({}), picture), null, "behind an ordinary video");
+  assert.equal(unsupported(sized(video(), 0, 0), picture)?.el, picture, "a zero-size video");
+  const faded = video();
+  faded.checkVisibility = () => false;
+  assert.equal(unsupported(faded, picture)?.el, picture, "a video faded out completely");
+});
+
+test("a shadow root's content comes before its host, and what is around it after", () => {
+  const host = div();
+  host.style.backgroundColor = "black";
+  const root = host.attachShadow({ mode: "open" });
+  const controls = div();
+  root.append(controls);
+  const slotted = video();
+  const hitTest = (stack: Element[]) =>
+    Object.assign(root, { elementsFromPoint: () => stack }) as unknown;
+  hitTest([controls, slotted, host, document.body]);
+  assert.equal(unsupported(host, slotted, document.body)?.el, slotted, "over the host's colour");
+
+  const behind = background(GIF_URL);
+  hitTest([controls, host, behind, document.body]);
+  assert.equal(unsupported(host, behind), null, "behind the host");
+
+  const inner = video();
+  root.append(inner);
+  hitTest([inner]); // in case an engine gives only what is in the root
+  assert.equal(unsupported(host, behind)?.el, inner);
+});
+
+test("nothing is found where nothing can be hit-tested", () => {
+  assert.equal(findUnsupportedAtPoint(10, 10, {}), null);
 });

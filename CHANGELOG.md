@@ -28,6 +28,11 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - Hovering the player bar's frame and time readout shows which format is
   playing, with its frame count and length, such as `GIF · 48 frames · 4.2s`.
   Screen readers read the same text with the readout.
+- Picking something that only looks like an animated image says why nothing
+  happens: "This is a video, not an animated image" for a silent video that loops
+  or plays by itself, and "Background images aren't supported" for a picture that
+  is the background of something else. The click still does what it does on the
+  page, and one on an empty part of the page still cancels without a message.
 
 ### Changed
 
