@@ -1,4 +1,4 @@
-/* Adopted stylesheet for the controls bar. Injected into the shadow root so
+/* Stylesheet for the controls bar. Goes into the shadow root as a <style>, so
    host-page CSS can't reach in and our rules can't leak out. :host is the
    shadow host element; all selectors below match only inside the shadow tree. */
 
@@ -216,7 +216,7 @@
 }
 
 /* Settings cog + popover. The popover lives inside the bar so it inherits the
-   adopted stylesheet and rides along when the bar is dragged; .settings is its
+   stylesheet and rides along when the bar is dragged; .settings is its
    positioning context. */
 .settings {
   position: relative;
