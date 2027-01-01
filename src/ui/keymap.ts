@@ -22,6 +22,8 @@ export interface KeyInput {
   ctrlKey?: boolean;
   metaKey?: boolean;
   altKey?: boolean;
+  /** Sent again by a key held down, rather than by a new press. */
+  repeat?: boolean;
   getModifierState?: (key: string) => boolean;
 }
 
@@ -74,7 +76,10 @@ export function handleControlKey(input: KeyInput, engine: Engine, keys: BarKeys)
   switch (input.key) {
     case " ":
     case "Spacebar": // legacy key value for Space
-      engine.toggle();
+      // Once per press: a held key would flicker between playing and paused, and
+      // stop on either. The repeats still count as handled, or they would scroll
+      // the page. The other keys repeat usefully, as stepping does.
+      if (!input.repeat) engine.toggle();
       return true;
     case "ArrowLeft":
     case ",": // the video-player convention for a frame back

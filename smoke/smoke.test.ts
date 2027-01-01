@@ -1170,6 +1170,20 @@ describe("Space on the player bar", () => {
     await spacePage.keyboard.press("Space");
     expect(await isPlaying()).toBe(false);
   });
+  // A second `down` without an `up` is what a held key sends. An even number of
+  // them, so toggling on each would end up where it started.
+  test("held down, toggles once on the bar and on Play", async () => {
+    const hold = async (): Promise<void> => {
+      for (let i = 0; i < 4; i++) await spacePage.keyboard.down("Space");
+      await spacePage.keyboard.up("Space");
+    };
+    await focusBar(spacePage);
+    await hold();
+    expect(await isPlaying()).toBe(true);
+    await focusControl(spacePage, labelled("Pause"));
+    await hold();
+    expect(await isPlaying()).toBe(false);
+  });
   test("opens the menu on Settings", async () => {
     await spaceOn("Settings");
     expect(await barHas(spacePage, hasRole("menu"))).toBe(true);

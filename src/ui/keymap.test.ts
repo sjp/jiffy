@@ -94,6 +94,18 @@ test("unrelated keys are not handled and touch the engine not at all", () => {
   }
 });
 
+// Held down, Space repeats. Its repeats are consumed, so they don't scroll the
+// page, but only the press itself toggles. Holding an arrow keeps stepping.
+test("holding Space toggles once, and holding an arrow keeps stepping", () => {
+  const { engine, keys, calls } = makeEngine();
+  for (const key of [" ", "ArrowRight"]) {
+    for (const repeat of [false, true, true]) {
+      assert.equal(handleControlKey({ key, repeat }, engine, keys), true, `"${key}" is handled`);
+    }
+  }
+  assert.deepEqual(calls, ["toggle", "step(1)", "step(1)", "step(1)"]);
+});
+
 // Cmd+[ / Alt+← go back a page, Ctrl+Space switches input method and so on: a
 // chord is never ours, whatever key it carries, and must not be preventDefaulted.
 test("Ctrl, Cmd and Alt chords belong to the browser", () => {

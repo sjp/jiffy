@@ -91,6 +91,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   everywhere else: it steps on **Next frame**, opens the ⚙ menu and closes the
   player on ✕. It used to play or pause whichever button was focused. It still
   plays and pauses with the focus on the bar itself or the scrubber.
+- Holding `Space` down on the player bar plays or pauses once, instead of
+  switching back and forth until the key is let go.
 - The ⚙ menu opens downwards when the player bar is too near the top of the
   screen for it to open upwards, instead of putting its first rows off the top
   where they can't be tapped or clicked. Either way it stays within the screen,
