@@ -213,11 +213,18 @@ const INTERLACE_STEP = [8, 8, 4, 2] as const;
  * code, or names a code that doesn't exist yet — stay 0. A table that fills up
  * keeps decoding with the codes it has until the encoder sends a clear code
  * (the "deferred clear" the GIF spec allows).
+ *
+ * The pixels go into a new array, or into the start of `into` when given: a
+ * buffer with room for them, whose earlier contents don't show through.
  */
-export function decodeGifImage(bytes: Uint8Array, image: GifImage): Uint8Array<ArrayBuffer> {
+export function decodeGifImage(
+  bytes: Uint8Array,
+  image: GifImage,
+  into?: Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
   const { width, height, minCodeSize, interlaced } = image;
   const pixelCount = width * height;
-  const out = new Uint8Array(pixelCount);
+  const out = into ? into.fill(0, 0, pixelCount) : new Uint8Array(pixelCount);
   if (pixelCount === 0 || minCodeSize > MAX_MIN_CODE_SIZE) return out;
 
   const prefix = new Uint16Array(MAX_CODES);

@@ -230,6 +230,20 @@ test("a code that names itself stops the decode", () => {
 
 // An empty image decodes to nothing, and an impossible minimum code size to
 // a blank one, rather than either throwing.
+test("decoding into a used buffer leaves nothing of what it held", () => {
+  const short = { width: 4, height: 3, pixels: new Uint8Array(12).fill(1), lzw: { stopAfter: 5 } };
+  const bytes = gifFile({ width: 4, height: 3, frames: [short] });
+  const image = parseGif(bytes).images[0]!;
+  const used = new Uint8Array(20).fill(9);
+  const decoded = decodeGifImage(bytes, image, used);
+  assert.equal(decoded, used, "the buffer given is the one returned");
+  assert.deepEqual(
+    decoded.subarray(0, 12),
+    decodeGifImage(bytes, image),
+    "pixels the data never reaches are 0, as in a new array",
+  );
+});
+
 test("an empty image and an impossible code size decode without throwing", () => {
   const empty = roundTrip({ width: 0, height: 5, pixels: [] });
   assert.equal(empty.length, 0, "a zero-width image has no pixels");
