@@ -277,6 +277,44 @@ const TOP_LAYER_HTML = `<!doctype html>
 </html>
 `;
 
+/** The same picture in both frames, so that a screenshot doesn't depend on its timing. */
+const STEADY_GIF = Buffer.from(COLOUR_GIF);
+STEADY_GIF.copyWithin(60, 37, 42);
+
+/** That one again, with its left half transparent. */
+const CLEAR_GIF = Buffer.from(STEADY_GIF);
+for (const extension of [19, 42]) {
+  CLEAR_GIF[extension + 3] = 0x09; // transparent, and cleared after each frame
+  CLEAR_GIF[extension + 6] = 0; // colour 0
+}
+
+/**
+ * One image for the tests to style, in a card with a striped background that shows
+ * through wherever the image doesn't cover it. The SVG effects are there to be
+ * referred to by the image's style.
+ */
+const STYLED_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jiffy styled-image fixture</title>
+<style>
+  body { margin: 0; height: 3000px; background: #808080; }
+  .card { box-sizing: border-box; width: 600px; height: 500px; padding: 60px;
+    background: repeating-linear-gradient(45deg, #ffe0a0 0 20px, #a0e0ff 20px 40px); }
+  img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
+</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position: absolute">
+    <mask id="half"><rect width="160" height="999" fill="white"/></mask>
+  </svg>
+  <dialog id="box"></dialog>
+  <div class="card"><img id="pic" src="/steady.gif" alt="styled"></div>
+</body>
+</html>
+`;
+
 /** A name that isn't private, for a page on the public web. Chrome is told to resolve it here. */
 const PUBLIC_HOST = "public.test";
 
@@ -321,6 +359,17 @@ async function startServer(): Promise<{ server: Server; port: number }> {
       }
       res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
       res.end(Buffer.from(GIF));
+      return;
+    }
+    const still = { "/steady.gif": STEADY_GIF, "/clear.gif": CLEAR_GIF }[url.pathname];
+    if (still) {
+      res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
+      res.end(still);
+      return;
+    }
+    if (url.pathname === "/styled") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(STYLED_HTML);
       return;
     }
     if (url.pathname === "/colour.gif" || url.pathname === "/slow.gif") {
@@ -457,9 +506,11 @@ interface Sample {
   right: Rgb;
 }
 
+/** A place on an image, as fractions of its box across and down. */
+type Spot = [across: number, down: number];
+
 /**
- * Colours at 25% and 75% across `selector`, a quarter of the way down it unless
- * `down` says otherwise, read off a real screenshot.
+ * Colours at `spots` on the image at `selector`, read off a real screenshot.
  *
  * The overlay's canvas lives in a CLOSED shadow root, so that page script can't
  * read back the decoded pixels (see src/content/host.ts). That is deliberate and
@@ -471,19 +522,19 @@ interface Sample {
  * `decodeIn` is the page that reads the screenshot back, for a page whose own
  * CSP refuses a data: image.
  */
-async function sampleImage(
+async function sampleSpots(
   page: Page,
   selector: string,
+  spots: Spot[],
   decodeIn: Page = page,
-  down = 0.25,
-): Promise<Sample> {
+): Promise<Rgb[]> {
   const rect = await page.evaluate((sel) => {
     const r = document.querySelector(sel)!.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }, selector);
   const shot = await page.screenshot({ encoding: "base64", type: "png" });
   return decodeIn.evaluate(
-    async (b64, box, fy) => {
+    async (b64, box, at) => {
       const img = new Image();
       img.src = `data:image/png;base64,${b64}`;
       await img.decode();
@@ -492,17 +543,69 @@ async function sampleImage(
       canvas.height = img.naturalHeight;
       const ctx = canvas.getContext("2d")!;
       ctx.drawImage(img, 0, 0);
-      const at = (fx: number): [number, number, number] => {
+      return at.map(([fx, fy]): [number, number, number] => {
         const x = Math.round(box.x + box.width * fx);
         const y = Math.round(box.y + box.height * fy);
         const [r = 0, g = 0, b = 0] = ctx.getImageData(x, y, 1, 1).data;
         return [r, g, b];
-      };
-      return { left: at(0.25), right: at(0.75) };
+      });
     },
     shot,
     rect,
-    down,
+    spots,
+  );
+}
+
+/**
+ * Colours at 25% and 75% across `selector`, a quarter of the way down it unless
+ * `down` says otherwise. `decodeIn` is as for `sampleSpots`.
+ */
+async function sampleImage(
+  page: Page,
+  selector: string,
+  decodeIn: Page = page,
+  down = 0.25,
+): Promise<Sample> {
+  const spots: Spot[] = [
+    [0.25, down],
+    [0.75, down],
+  ];
+  const [left, right] = await sampleSpots(page, selector, spots, decodeIn);
+  return { left: left!, right: right! };
+}
+
+/**
+ * How many pixels differ between two screenshots, and the first that does. The
+ * slack is for smoothing, along curved edges and in a picture that is stretched,
+ * which needn't come out the same to the last digit.
+ */
+function compareShots(page: Page, before: string, after: string): Promise<[number, string]> {
+  return page.evaluate(
+    async (shots) => {
+      const [a, b] = await Promise.all(
+        shots.map(async (b64) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${b64}`;
+          await img.decode();
+          const canvas = new OffscreenCanvas(img.naturalWidth, img.naturalHeight);
+          const ctx = canvas.getContext("2d")!;
+          ctx.drawImage(img, 0, 0);
+          return ctx.getImageData(0, 0, canvas.width, canvas.height);
+        }),
+      );
+      let count = 0;
+      let first = "";
+      for (let i = 0; i < a!.data.length; i += 4) {
+        const was = Array.from(a!.data.subarray(i, i + 3));
+        const is = Array.from(b!.data.subarray(i, i + 3));
+        if (was.every((value, channel) => Math.abs(value - is[channel]!) <= 24)) continue;
+        const at = i / 4;
+        first ||= `at ${at % a!.width},${Math.floor(at / a!.width)}: ${was.join()} became ${is.join()}`;
+        count++;
+      }
+      return [count, first] as [number, string];
+    },
+    [before, after],
   );
 }
 
@@ -1875,4 +1978,252 @@ describe("an image in the top layer", () => {
     expect(await waitRestored(topPage, "#full img")).toBe(true);
     expect(await jiffyHosts(topPage)).toEqual({ overlays: 0, controls: 0 });
   }
+});
+
+// An <img> and the canvas over it only look alike if the canvas is given the
+// page's CSS, and whether it has the same effect there is the browser's to say. So
+// these compare what is on screen with the player up to what was there before.
+describe("an image the page has styled", () => {
+  let page: Page;
+  let pageUrl: string;
+  let seen: Seen;
+  beforeEach(async () => {
+    pageUrl = `http://127.0.0.1:${port}/styled`;
+    page = await chrome!.newPage();
+    seen = watch(page);
+    await page.goto(pageUrl, { waitUntil: "load" });
+  });
+  afterEach(async () => {
+    expect(seen.pageErrors).toEqual([]);
+    await page.close();
+  });
+
+  const addCss = (css: string): Promise<unknown> => page.addStyleTag({ content: css });
+  /** Two frames: one for a coalesced update to run in, one for it to be painted. */
+  const settled = (): Promise<void> =>
+    page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+  const shoot = async (): Promise<string> => {
+    await settled();
+    return page.screenshot({
+      encoding: "base64",
+      type: "png",
+      clip: { x: 0, y: 0, width: 700, height: 500 },
+    });
+  };
+  const useGif = (src: string): Promise<void> =>
+    page.evaluate(async (url) => {
+      const img = document.querySelector<HTMLImageElement>("#pic")!;
+      img.src = url;
+      await img.decode();
+    }, src);
+  /** Pick the image, and see through the bar to what it is over. */
+  async function pickAlone(): Promise<void> {
+    await pick(worker, page, pageUrl, "#pic");
+    const bar = (await findControl(page, isBar))!;
+    await onNode(page, bar, (el) => {
+      ((el.getRootNode() as ShadowRoot).host as HTMLElement).style.opacity = "0";
+    });
+  }
+  async function expectSame(before: string, what: string): Promise<void> {
+    const [count, first] = await compareShots(page, before, await shoot());
+    // A curved border can come out a pixel or two different where its corners meet.
+    expect(count, `${what}: ${count} pixels differ, ${first}`).toBeLessThan(20);
+  }
+
+  test("keeps its border and padding, with the frame inside them", async () => {
+    await useGif("/cat.gif");
+    await addCss("#pic { padding: 20px; border: 10px solid #0f0; background: #fff; }");
+    // The box is 380 x 300 with them.
+    const spots: Spot[] = [
+      [5 / 380, 0.5],
+      [0.5, 5 / 300],
+      [20 / 380, 0.5],
+      [0.5, 20 / 300],
+    ];
+    const green: Rgb = [0, 255, 0];
+    const white: Rgb = [255, 255, 255];
+    const expected = [green, green, white, white];
+    expect(await sampleSpots(page, "#pic", spots), "before the pick").toEqual(expected);
+    await pick(worker, page, pageUrl, "#pic");
+    expect(await sampleSpots(page, "#pic", spots), "with the player").toEqual(expected);
+    expectFrame(await sampleImage(page, "#pic"), 0, "inside the padding");
+  });
+
+  test("keeps pixel art sharp", async () => {
+    await useGif("/cat.gif");
+    await addCss("#pic { image-rendering: pixelated; }");
+    await pick(worker, page, pageUrl, "#pic");
+    // Right beside the edge between the two pixels, where smoothing makes grey.
+    const [left, right] = await sampleSpots(page, "#pic", [
+      [0.48, 0.25],
+      [0.52, 0.25],
+    ]);
+    expect([left, right]).toEqual([
+      [0, 0, 0],
+      [255, 255, 255],
+    ]);
+  });
+
+  test.for([
+    { what: "nothing special", css: "" },
+    {
+      what: "uneven borders and padding, and a border-box size",
+      css: `box-sizing: border-box; border: solid; border-width: 3px 25px 14px 0;
+        border-color: red lime blue black; border-style: solid dashed double solid;
+        padding: 5px 0 30px 40px;`,
+    },
+    {
+      what: "a border image that reaches outside the box",
+      css: `border: 15px solid; border-image: linear-gradient(red, blue) 30 / 15px / 8px round;`,
+    },
+    {
+      what: "a background image in its padding",
+      css: `padding: 30px; border: 10px dotted #000;
+        background: url(/steady.gif) 5px 5px / 40px 30px, linear-gradient(#fff, #0a0) content-box;`,
+    },
+    {
+      what: "rounding and clipping around a border",
+      css: `padding: 10px; border: 12px solid #0f0; border-radius: 50% 40px;
+        clip-path: inset(0 25% 0 0);`,
+    },
+    {
+      what: "a fit and position inside its padding",
+      css: `padding: 10px 40px; background: #fff; object-fit: contain; object-position: 0 80%;`,
+    },
+    { what: "a transparent picture over the page", gif: "/clear.gif", css: "" },
+    {
+      what: "a transparent picture with a background",
+      gif: "/clear.gif",
+      css: "background: #f0f; padding: 10px;",
+    },
+    {
+      what: "a transparent picture with a filter",
+      gif: "/clear.gif",
+      css: "filter: invert(1) drop-shadow(20px 10px 5px #00f);",
+    },
+    {
+      what: "a shadow and an outline",
+      css: "box-shadow: 10px 10px 20px 5px #000; outline: 5px solid #f0f; outline-offset: 10px;",
+    },
+    {
+      what: "a mask",
+      css: "mask: linear-gradient(90deg, #000, transparent) content-box; padding: 20px;",
+    },
+    { what: "a mask from a file", css: "mask: url(/clear.gif) 0 0 / 100% 100%;" },
+    { what: "a blend mode", css: "mix-blend-mode: multiply;" },
+    {
+      what: "a blend mode and a filter on a transparent picture",
+      gif: "/clear.gif",
+      css: "mix-blend-mode: difference; filter: hue-rotate(90deg); opacity: 0.8;",
+    },
+    {
+      what: "a blend mode that has nothing to blend with",
+      css: "mix-blend-mode: multiply; } .card { background: none; transform: translateX(5px);",
+    },
+    {
+      what: "a transform",
+      css: `padding: 10px 20px 30px 40px; border: 6px solid #0f0; background: #fff;
+        box-shadow: 10px 20px #000; transform: rotate(90deg) scale(0.5);`,
+    },
+  ])("looks the same with $what", async ({ css, gif }) => {
+    if (gif) await useGif(gif);
+    await addCss(`#pic { ${css} }`);
+    const before = await shoot();
+    await pickAlone();
+    await expectSame(before, "with the player");
+  });
+
+  // A mask that can't be found hides everything.
+  test("shows under a mask the player can't refer to", async () => {
+    await useGif("/cat.gif");
+    await addCss("#pic { mask: url(#half); }");
+    await pick(worker, page, pageUrl, "#pic");
+    expectFrame(await sampleImage(page, "#pic"), 0, "unmasked");
+  });
+
+  test("follows its padding as a percentage, and at a breakpoint", async () => {
+    await addCss(`.card { width: 60vw; } #pic { width: 50%; padding: 5%; background: #fff; }
+      @media (max-width: 700px) { #pic { padding: 2%; border: 9px solid #0f0; } }`);
+    const before: [width: number, shot: string][] = [];
+    for (const width of [900, 650, 1000]) {
+      await page.setViewport({ width, height: 1050 });
+      before.push([width, await shoot()]);
+    }
+    await pickAlone();
+    for (const [width, shot] of before) {
+      await page.setViewport({ width, height: 1050 });
+      await settled();
+      await expectSame(shot, `at ${width}px wide`);
+    }
+  });
+
+  test("follows a filter that hovering its card turns off", async () => {
+    await useGif("/steady.gif");
+    await addCss(".card #pic { filter: grayscale(1); } .card:hover #pic { filter: none; }");
+    await pickAlone();
+    const isColour = ([r, , b]: Rgb): boolean => Math.abs(r - b) > 100;
+    await page.mouse.move(590, 490);
+    await settled();
+    expect(isColour((await sampleImage(page, "#pic")).left), "hovered").toBe(true);
+    await page.mouse.move(690, 600);
+    await settled();
+    expect(isColour((await sampleImage(page, "#pic")).left), "not hovered").toBe(false);
+  });
+
+  // The image runs on past the edge of a pane in the dialog, so the player is cut
+  // short there, to give the dialog no more to scroll. Its shadow and outline show
+  // on the sides where it isn't.
+  test("keeps its shadow in a dialog it is cut short in", async () => {
+    await addCss(`#box { margin: 0; padding: 60px; }
+      .pane { height: 200px; overflow: clip; overflow-clip-margin: 40px; }
+      #pic { height: 500px; outline: 5px solid #f0f; box-shadow: 0 0 0 20px #000; }`);
+    await page.evaluate(() => {
+      const box = document.querySelector<HTMLDialogElement>("#box")!;
+      const pane = document.createElement("div");
+      pane.className = "pane";
+      pane.append(document.querySelector("#pic")!);
+      box.append(pane);
+      box.showModal();
+    });
+    const look = async () => {
+      await settled();
+      return {
+        extent: await page.$eval("#box", (box) => [box.scrollWidth, box.scrollHeight]),
+        colours: await sampleSpots(page, "#pic", [
+          [-12 / 320, 0.2],
+          [-2 / 320, 0.2],
+          [0.5, -12 / 500],
+          [0.5, -2 / 500],
+          [332 / 320, 0.2],
+        ]),
+      };
+    };
+    const before = await look();
+    const black: Rgb = [0, 0, 0];
+    const pink: Rgb = [255, 0, 255];
+    expect(before.colours).toEqual([black, pink, black, pink, black]);
+    // By hand, as the middle of the image is out of sight.
+    await armPick(worker, pageUrl);
+    await page.mouse.click(100, 100);
+    await expect.poll(() => visibility(page, "#pic"), { timeout: READY_MS }).toBe("hidden");
+    expect(await look()).toEqual(before);
+  });
+
+  test("keeps its border and padding when it goes fullscreen itself", async () => {
+    await addCss(`#pic { padding: 20px; border: 10px solid #0f0; background: #fff; }`);
+    const fullscreen = (): Promise<void> =>
+      page.evaluate(() => document.querySelector("#pic")!.requestFullscreen());
+    await fullscreen();
+    const before = await shoot();
+    await page.evaluate(() => document.exitFullscreen());
+    await pick(worker, page, pageUrl, "#pic");
+    await fullscreen();
+    await settled();
+    await expectSame(before, "in fullscreen");
+  });
 });
