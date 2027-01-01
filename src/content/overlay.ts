@@ -14,7 +14,7 @@
 import type { FrameSource } from "../engine/frameSource";
 import type { Engine } from "../engine/types";
 import { createHost } from "./host";
-import { mirrorStyle } from "./imageStyle";
+import { hostBlendMode, mirrorStyle } from "./imageStyle";
 import { trackImageBox } from "./trackBox";
 import { boxWithin, overlayBox } from "./transformBox";
 import type { OverlayBox } from "./transformBox";
@@ -148,6 +148,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     mounted.host.style.transform = box.transform;
     mounted.place(box.left, box.top);
     syncStyle();
+    mounted.host.style.mixBlendMode = hostBlendMode(img, top);
   };
 
   // Bumped on every draw request, so a bitmap that arrives after a newer frame

@@ -1,5 +1,5 @@
 // Headless tests for copying an image's look onto the canvas over it: which
-// values are copied, and that they follow the page.
+// values are copied, that they follow the page, and where a blend mode applies.
 // Whether the result looks the same is the browser's doing, and the smoke test's
 // to check.
 import "../test/setup-dom.ts";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import { afterEach, describe, test } from "vitest";
 
-import { mirrorStyle } from "./imageStyle.ts";
+import { hostBlendMode, mirrorStyle } from "./imageStyle.ts";
 
 afterEach(() => document.body.replaceChildren());
 
@@ -103,5 +103,39 @@ describe("mirrorStyle", () => {
     const canvas = document.createElement("canvas");
     mirrorStyle(styled("", box("background: red")), canvas)();
     assert.equal(canvas.style.backgroundColor, "rgba(0, 0, 0, 0)");
+  });
+});
+
+describe("hostBlendMode", () => {
+  const MULTIPLY = "mix-blend-mode: multiply";
+
+  test("is normal for an image that doesn't blend", () => {
+    assert.equal(hostBlendMode(styled(""), null), "normal");
+  });
+  test("is the image's own, over the page", () => {
+    assert.equal(hostBlendMode(styled(MULTIPLY, box("")), null), "multiply");
+  });
+  test.each([
+    "transform: translateX(5px)",
+    "isolation: isolate",
+    "opacity: 0.9",
+    "position: relative; z-index: 1",
+    "will-change: transform",
+    "contain: paint",
+  ])("is normal where { %s } leaves nothing behind the image", (css) => {
+    assert.equal(hostBlendMode(styled(MULTIPLY, box("", box(css))), null), "normal");
+    const filled = box("background: #fff", box(css));
+    assert.equal(hostBlendMode(styled(MULTIPLY, filled), null), "multiply", "with a background");
+    const same = box(`${css}; background: #fff`);
+    assert.equal(hostBlendMode(styled(MULTIPLY, same), null), "multiply", "or one of its own");
+  });
+  test("ignores a z-index that has no effect", () => {
+    assert.equal(hostBlendMode(styled(MULTIPLY, box("z-index: 1")), null), "multiply");
+    const item = box("z-index: 1", box("display: flex"));
+    assert.equal(hostBlendMode(styled(MULTIPLY, item), null), "normal", "it has on a flex item");
+  });
+  test("looks no further than the top-layer element around the image", () => {
+    const top = box("", box("background: #fff"));
+    assert.equal(hostBlendMode(styled(MULTIPLY, top), top), "normal");
   });
 });

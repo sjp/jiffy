@@ -89,7 +89,7 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 - An image keeps its look while it plays. Its border and padding used to
   disappear, with the picture stretched over them, and so did its shadow,
-  outline, filter, mask and background image; pixel art shown with
+  outline, filter, mask, blend mode and background image; pixel art shown with
   `image-rendering: pixelated` turned blurry. Changes to any of these while the
   player is up, such as a filter that goes away when the pointer is over the
   image's card, are followed too. A mask or filter that refers to an SVG element

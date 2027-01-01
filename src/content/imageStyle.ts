@@ -4,6 +4,7 @@
 // not to a canvas in a shadow root. Both are replaced elements, though: given the
 // same computed values, a canvas lays its picture out inside its padding and
 // borders, fits it, clips it and filters it exactly as the img does.
+import { parentElementOrHost } from "./transformBox";
 
 /**
  * What is copied from the img, as computed. Percentages in these resolve against
@@ -91,4 +92,69 @@ export function mirrorStyle(img: Element, canvas: HTMLElement): () => void {
       canvas.style.setProperty(name, copyable(value));
     }
   };
+}
+
+const ISOLATING_CONTAIN = /\b(paint|layout|strict|content)\b/;
+const ISOLATING_WILL_CHANGE =
+  /(^|[\s,])(transform|translate|rotate|scale|perspective|opacity|filter|backdrop-filter|clip-path|mask|mask-image|mix-blend-mode|isolation|position|z-index)(?=$|[\s,])/;
+
+/** Whether `value` is anything but `initial`; jsdom leaves some of them blank. */
+const isSet = (value: string | undefined, initial = "none"): boolean =>
+  value !== undefined && value !== "" && value !== initial;
+
+/** Whether an element makes a stacking context, which its content blends within. */
+function isolates(style: CSSStyleDeclaration, parentDisplay: string): boolean {
+  return (
+    style.position === "fixed" ||
+    style.position === "sticky" ||
+    // z-index does nothing without positioning, except on a flex or grid item.
+    (isSet(style.zIndex, "auto") &&
+      (isSet(style.position, "static") || /flex|grid/.test(parentDisplay))) ||
+    isSet(style.opacity, "1") ||
+    isSet(style.mixBlendMode, "normal") ||
+    isSet(style.isolation, "auto") ||
+    [
+      style.transform,
+      style.translate,
+      style.rotate,
+      style.scale,
+      style.perspective,
+      style.filter,
+      style.backdropFilter,
+      style.clipPath,
+      style.maskImage,
+    ].some((value) => isSet(value)) ||
+    ISOLATING_CONTAIN.test(style.contain) ||
+    ISOLATING_WILL_CHANGE.test(style.willChange)
+  );
+}
+
+/**
+ * The `mix-blend-mode` for the overlay's host. It goes there rather than on the
+ * canvas, because the host is a stacking context: a canvas would only blend with
+ * the nothing behind it in there.
+ *
+ * The img blends with what is behind it in its own stacking context, and the host
+ * with everything behind it on the page. Those come to the same when something
+ * around the img, within that context, has a background. When nothing does, as in
+ * a carousel track moved with a transform, the blend has nothing to act on and the
+ * page shows the picture plain; so must the host.
+ *
+ * `top` is the top-layer element the img is in, if any, which is a stacking
+ * context whatever its style.
+ */
+export function hostBlendMode(img: Element, top: Element | null): string {
+  const mode = getComputedStyle(img).mixBlendMode;
+  if (!isSet(mode, "normal")) return "normal";
+  let node: Element | null = img;
+  while (node !== top && (node = parentElementOrHost(node)) !== null) {
+    if (node === document.documentElement) break;
+    const style = getComputedStyle(node);
+    if (isSet(style.backgroundImage) || isSet(style.backgroundColor, "rgba(0, 0, 0, 0)")) break;
+    const parent = parentElementOrHost(node);
+    if (node === top || isolates(style, parent ? getComputedStyle(parent).display : "")) {
+      return "normal";
+    }
+  }
+  return mode;
 }
