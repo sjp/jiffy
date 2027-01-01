@@ -321,6 +321,20 @@ const STYLED_HTML = `<!doctype html>
 </html>
 `;
 
+/**
+ * Names for the GIF with letters, and ways of writing them, that an ASCII name
+ * doesn't have, each with the name a saved frame should get on disk.
+ */
+const NAMED_GIFS = [
+  { path: "/%E7%8C%AB.gif", saved: "猫-f001.png" },
+  { path: "/caf%C3%A9%20%D0%BA%D0%BE%D1%82.gif", saved: "café-кот-f001.png" },
+  { path: "/%E0%A4%B9%E0%A4%BF%E0%A4%A8%E0%A5%8D%E0%A4%A6%E0%A5%80.gif", saved: "हिन्दी-f001.png" },
+  // With a character that has what follows it written backwards, as "cat" and "gif.exe".
+  { path: "/cat%E2%80%AEexe.fig.gif", saved: "cat-exe.fig-f001.png" },
+  { path: "/con.%E7%8C%AB.gif", saved: "con-猫-f001.png" },
+  { path: `/${"%E7%8C%AB".repeat(200)}.gif`, saved: `${"猫".repeat(64)}-f001.png` },
+];
+
 /** A name that isn't private, for a page on the public web. Chrome is told to resolve it here. */
 const PUBLIC_HOST = "public.test";
 
@@ -360,7 +374,7 @@ async function startServer(): Promise<{ server: Server; port: number }> {
   };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
-    if (url.pathname === "/cat.gif") {
+    if (url.pathname === "/cat.gif" || NAMED_GIFS.some((gif) => gif.path === url.pathname)) {
       if (req.headers["sec-fetch-dest"] === "empty") {
         gifFetches.push({ query: url.search, origin: req.headers.origin });
       }
@@ -1867,6 +1881,43 @@ describe("a message beside the image", () => {
     await armPick(worker, pageUrl);
     await page.mouse.click(x, y);
     expectInside(await message("Couldn't load this image", x, y));
+  });
+});
+
+// The browser has the last word on what a file is called.
+describe("the name of a saved frame", () => {
+  const dir = path.join(downloadsDir, "named");
+  let page: Page;
+  let session: CDPSession;
+  beforeEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+    await mkdir(dir, { recursive: true });
+    session = await chrome!.target().createCDPSession();
+    await session.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir });
+    page = await chrome!.newPage();
+  });
+  afterEach(async () => {
+    await session.detach();
+    await page.close();
+  });
+
+  test.for(NAMED_GIFS)("$path is saved as $saved", async ({ path: src, saved }) => {
+    const pageUrl = `http://127.0.0.1:${port}/styled`;
+    await page.goto(pageUrl, { waitUntil: "load" });
+    await page.evaluate(async (url) => {
+      const img = document.querySelector<HTMLImageElement>("#pic")!;
+      img.src = url;
+      await img.decode();
+    }, src);
+    await pick(worker, page, pageUrl, "#pic");
+    expect(await pressControl(page, "Settings")).toBe(true);
+    for (const node of (await barNodes(page)).flat()) {
+      if (attr(node, "role") !== "menuitem") continue;
+      if (!(await onNode(page, node, (el) => el.textContent)).includes("Save frame")) continue;
+      await clickNode(page, node);
+      break;
+    }
+    await expect.poll(() => readdir(dir), { timeout: READY_MS }).toEqual([saved]);
   });
 });
 

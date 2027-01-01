@@ -47,6 +47,50 @@ test("a name that carries nothing usable falls back to a generic stem", () => {
   assert.equal(frameFileName("blob:https://example.com/0e4a-11ee", 0), "frame-f001.png");
 });
 
+const nameOf = (segment: string) => frameFileName(`https://example.com/${segment}.gif`, 0);
+
+test("letters, marks and digits of every script are kept", () => {
+  for (const name of ["猫", "café", "cafe\u0301", "кот", "हिन्दी", "٣", "𠮷野家"]) {
+    assert.equal(nameOf(encodeURIComponent(name)), `${name}-f001.png`);
+  }
+  // Persian needs the joiner it has inside a word; anywhere else one says nothing.
+  const joined = "می\u200cخواهم";
+  assert.equal(nameOf(encodeURIComponent(joined)), `${joined}-f001.png`);
+  assert.equal(nameOf("a%E2%80%8D"), "a-f001.png");
+  assert.equal(nameOf(encodeURIComponent("👨\u200d👩")), "frame-f001.png");
+  assert.equal(nameOf(encodeURIComponent("❤\ufe0f love")), "love-f001.png", "no mark is left over");
+});
+
+test("control and direction characters are folded", () => {
+  assert.equal(nameOf("a%00b%1Fc%7Fd"), "a-b-c-d-f001.png");
+  assert.equal(nameOf("cat%E2%80%AEexe"), "cat-exe-f001.png", "a right-to-left override");
+  assert.equal(nameOf("cat%E2%81%A6exe"), "cat-exe-f001.png", "a direction isolate");
+  assert.equal(nameOf("a%2Fb%5Cc"), "a-b-c-f001.png", "an encoded path separator");
+});
+
+test("a name isn't one Windows keeps for a device", () => {
+  // It goes by what comes before the first dot.
+  assert.equal(nameOf("con.x"), "con-x-f001.png");
+  assert.equal(nameOf(".COM1.x"), "COM1-x-f001.png");
+  assert.equal(nameOf("com%C2%B9.x"), "com¹-x-f001.png");
+  assert.equal(nameOf("con"), "con-f001.png");
+  assert.equal(nameOf("icon.x"), "icon.x-f001.png");
+});
+
+test("what can't be decoded stays, and the rest is decoded", () => {
+  assert.equal(nameOf("%E7%8C%AB%"), "猫-f001.png");
+  assert.equal(nameOf("caf%E9"), "caf-E9-f001.png", "not UTF-8");
+});
+
+test("a stem is cut between characters, and by its size in bytes", () => {
+  assert.equal(nameOf("猫".repeat(100)), `${"猫".repeat(64)}-f001.png`);
+  // Four bytes, and two UTF-16 units, each.
+  assert.equal(nameOf("𠮷".repeat(100)), `${"𠮷".repeat(50)}-f001.png`);
+  // An accent isn't parted from its letter.
+  assert.equal(nameOf("e\u0301".repeat(100)), `${"e\u0301".repeat(64)}-f001.png`);
+  assert.equal(nameOf(`${"x".repeat(63)}.y`), `${"x".repeat(63)}-f001.png`, "no dot at the end");
+});
+
 test("a long stem is truncated", () => {
   // A CDN path can be absurdly long; the stem is capped.
   const long = frameFileName(`https://example.com/${"x".repeat(300)}.gif`, 0);

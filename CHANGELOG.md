@@ -208,6 +208,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   dialog or lightbox the image was in.
 - Choosing **Choose an image** again while already choosing gives you the full
   minute again, in embedded frames too.
+- A frame saved from an image with a name in another script, or with accents,
+  keeps that name: `猫.gif` is saved as `猫-f001.png`, not `frame-f001.png`, and
+  `café.gif` as `café-f001.png`, not `caf-f001.png`.
 
 ### Security
 

@@ -20,8 +20,32 @@ import { createHost } from "./host";
 
 const PNG_TYPE = "image/png";
 
-/** Longest stem we build a file name from; a CDN path can be absurdly long. */
+/**
+ * Longest stem we build a file name from, in characters as people count them; a
+ * CDN path can be absurdly long.
+ */
 const MAX_STEM_LENGTH = 64;
+/**
+ * The same in UTF-8 bytes. Linux allows a name 255 of them, and some letters take
+ * four, or are several code points in one. This leaves room for the frame number
+ * and for what the browser adds: " (1)" to a second copy, and an extension of its
+ * own while it is still writing the file.
+ */
+const MAX_STEM_BYTES = 200;
+
+/**
+ * What can't stay in a name: anything but letters, marks and digits of any script,
+ * "_", "." and "-". That leaves out what file systems object to, spaces, and the
+ * invisible characters that can make a name read as something it isn't, such as
+ * the one that turns the text after it round. The joiners are invisible too, but
+ * some scripts can't be spelled without them, so they stay between letters. A mark
+ * goes along with the character it is on.
+ */
+const UNSAFE =
+  /(?:(?:[^\p{L}\p{M}\p{N}\p{Join_Control}_.-]|(?<![\p{L}\p{M}])\p{Join_Control}|\p{Join_Control}(?!\p{L}))\p{M}*)+/gu;
+
+/** Names that mean a device to Windows, which they do with any extension after them. */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|(?:com|lpt)[\d¹²³])\./i;
 
 /** Stem used when the URL carries no meaningful name of its own. */
 const DEFAULT_STEM = "frame";
@@ -61,19 +85,44 @@ function stemFromUrl(url: string): string {
   // trailing slash leaves an empty last segment (which falls through to the
   // default below).
   const segment = (url.split(/[?#]/, 1)[0] ?? "").split("/").pop() ?? "";
-  let stem = segment;
-  try {
-    stem = decodeURIComponent(segment);
-  } catch {
-    // A stray '%' makes the segment undecodable; the raw text still names it.
-  }
-  stem = stem
-    .replace(/\.[^./]*$/, "") // drop the extension — we always write a PNG
-    .replace(/[^\w.-]+/g, "-") // anything a file system might object to
-    .replace(/-{2,}/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "") // leading dot = hidden file; trailing dot = Windows
-    .slice(0, MAX_STEM_LENGTH);
+  const stem = shorten(
+    decodeEscapes(segment)
+      .replace(/\.[^./]*$/, "") // drop the extension — we always write a PNG
+      .replace(UNSAFE, "-")
+      .replace(/-{2,}/g, "-")
+      .replace(/^[-.\p{M}]+/u, "") // leading dot = hidden file
+      .replace(WINDOWS_DEVICE, "$1-"),
+  ).replace(/[-.]+$/, ""); // trailing dot = Windows
   return stem || DEFAULT_STEM;
+}
+
+/**
+ * Undo the percent-encoding in `text`. Each run of it is decoded by itself, so a
+ * stray '%', or bytes that aren't UTF-8, stay as they are without taking the rest
+ * of the name with them.
+ */
+function decodeEscapes(text: string): string {
+  return text.replace(/(?:%[\da-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
+/** Cut `stem` to length, between characters rather than in the middle of one. */
+function shorten(stem: string): string {
+  const encoder = new TextEncoder();
+  let short = "";
+  let length = 0;
+  let bytes = 0;
+  for (const { segment } of new Intl.Segmenter().segment(stem)) {
+    bytes += encoder.encode(segment).length;
+    if (++length > MAX_STEM_LENGTH || bytes > MAX_STEM_BYTES) break;
+    short += segment;
+  }
+  return short;
 }
 
 /**
