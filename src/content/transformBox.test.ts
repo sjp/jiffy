@@ -21,9 +21,12 @@ import {
   originUnderTransform,
   overlayBox,
   parseLinear,
+  parseRotate,
+  parseScale,
   toCssMatrix,
   untransformedSize,
 } from "./transformBox.ts";
+import type { Linear2D } from "./transformBox.ts";
 
 // ---- stubs ----------------------------------------------------------------
 // One style record per element; anything unregistered (body, html) is untouched.
@@ -88,6 +91,72 @@ test("computed transform values parse to their linear part", () => {
   );
   assert.equal(parseLinear("rotate(4deg)"), null, "an unresolved value is not guessed at");
   assert.equal(parseLinear("matrix(1, 0, 0)"), null, "a short matrix is rejected, not padded");
+});
+
+/** Equal but for the rounding that sines and cosines bring. */
+const assertMatrix = (actual: Linear2D | null, expected: Linear2D, what: string): void => {
+  assert.ok(actual, `${what}: no matrix`);
+  for (const key of ["a", "b", "c", "d"] as const) {
+    const off = Math.abs(actual[key] - expected[key]);
+    assert.ok(off < 1e-9, `${what}: ${toCssMatrix(actual)}, not ${toCssMatrix(expected)}`);
+  }
+};
+
+const ROOT_HALF = Math.SQRT1_2;
+const turned45 = { a: ROOT_HALF, b: ROOT_HALF, c: -ROOT_HALF, d: ROOT_HALF };
+
+test("computed rotate values parse, in every form that stays flat", () => {
+  for (const value of [undefined, "", "none", "0deg", "360deg", "x 0deg", "0 0 0 45deg"]) {
+    assertMatrix(parseRotate(value), IDENTITY, String(value));
+  }
+  for (const value of [
+    "45deg",
+    "405deg",
+    "0.125turn",
+    "50grad",
+    `${Math.PI / 4}rad`,
+    "z 45deg",
+    "0 0 1 45deg",
+    "0 0 2 45deg",
+    "0 0 -1 -45deg",
+  ]) {
+    assertMatrix(parseRotate(value), turned45, value);
+  }
+  assertMatrix(parseRotate("1e-08deg"), IDENTITY, "an exponent");
+});
+
+test("half a turn about an axis in the page is a mirror image", () => {
+  assertMatrix(parseRotate("x 180deg"), { a: 1, b: 0, c: 0, d: -1 }, "x");
+  assertMatrix(parseRotate("y 180deg"), { a: -1, b: 0, c: 0, d: 1 }, "y");
+  assertMatrix(parseRotate("1 1 0 180deg"), { a: 0, b: 1, c: 1, d: 0 }, "the diagonal");
+});
+
+test("a rotate that tips out of the page, or makes no sense, has no 2D stand-in", () => {
+  for (const value of ["x 45deg", "y 90deg", "1 2 3 40deg", "0 1 1 180deg"]) {
+    assert.equal(parseRotate(value), null, value);
+  }
+  for (const value of ["45", "w 45deg", "1 0 45deg", "1 a 0 45deg", "45deg z"]) {
+    assert.equal(parseRotate(value), null, value);
+  }
+});
+
+test("computed scale values parse, with one to three factors", () => {
+  const cases: [string | undefined, number, number][] = [
+    [undefined, 1, 1],
+    ["", 1, 1],
+    ["none", 1, 1],
+    ["2", 2, 2],
+    ["2 3", 2, 3],
+    ["-1 1", -1, 1],
+    ["0", 0, 0],
+    ["50% 200%", 0.5, 2],
+    ["1e-08 1", 1e-8, 1],
+    ["2 3 4", 2, 3],
+  ];
+  for (const [value, a, d] of cases) {
+    assert.deepEqual(parseScale(value), { a, b: 0, c: 0, d }, String(value));
+  }
+  for (const value of ["big", "1 2 3 4"]) assert.equal(parseScale(value), null, value);
 });
 
 const rotate90 = { a: 0, b: 1, c: -1, d: 0 };
@@ -169,6 +238,28 @@ describe("transforms accumulate up the ancestor chain", () => {
     setStyle(container, { transform: "none" });
     setStyle(img, { transform: "none", perspective: "800px" });
     assert.deepEqual(accumulatedTransform(img), IDENTITY, "our own perspective is not our problem");
+  });
+});
+
+describe("the rotate and scale properties count as well as transform", () => {
+  test("in the order rotate, scale, transform", () => {
+    setStyle(container, {});
+    // Each pair of these gives something else the other way round.
+    setStyle(img, { rotate: "90deg", scale: "2 3", transform: "matrix(1, 0, 1, 1, 0, 0)" });
+    assertMatrix(accumulatedTransform(img), { a: 0, b: 2, c: -3, d: 2 }, "all three");
+  });
+
+  test("on an ancestor, applied after the image's own", () => {
+    setStyle(container, { scale: "-1 1" });
+    setStyle(img, { rotate: "90deg" });
+    assertMatrix(accumulatedTransform(img), { a: 0, b: 1, c: 1, d: 0 }, "mirrored after turning");
+  });
+
+  test("a 3D one bails out, and translate and depth don't matter", () => {
+    setStyle(container, { rotate: "x 45deg" });
+    assert.equal(accumulatedTransform(img), null);
+    setStyle(container, { translate: "10px 20px 50px", scale: "1 1 2" });
+    assertMatrix(accumulatedTransform(img), rotate90, "only the image's turn");
   });
 });
 
@@ -255,6 +346,14 @@ describe("the overlay box follows the image and its transforms", () => {
     );
   });
 
+  test("so is one turned by the rotate property", () => {
+    setStyle(img, { rotate: "90deg", width: "100px", height: "50px" });
+    const box = overlayBox(img);
+    assertMatrix(parseLinear(box.transform), rotate90, "the canvas is turned");
+    assert.deepEqual([box.width, box.height], [100, 50]);
+    assert.ok(Math.abs(box.left - 290) < 1e-9 && Math.abs(box.top - 107) < 1e-9);
+  });
+
   test("a chain resolving to identity stays upright", () => {
     // A transform chain that cancels out is still the cheap, exact path.
     setStyle(container, { transform: "matrix(0, -1, 1, 0, 0, 0)" });
@@ -332,13 +431,33 @@ describe("a box in a dialog's own coordinates", () => {
     });
   });
 
+  test("takes the dialog's own rotate and scale back out", () => {
+    // The same dialog, turned half round: its corner is now at the bottom right.
+    setStyle(dialog, {
+      ...borders,
+      rotate: "180deg",
+      scale: "2",
+      width: "150px",
+      height: "100px",
+      boxSizing: "border-box",
+    });
+    scrolledTo(0, 90);
+    const turned = { ...box, transform: "matrix(-2, 0, 0, -2, 0, 0)" };
+    const within = boxWithin(turned, dialog)!;
+    assert.equal(within.transform, "none");
+    assert.ok(Math.abs(within.left - (120 - 3)) < 1e-9, `left ${within.left}`);
+    assert.ok(Math.abs(within.top - (80 - 5 + 90)) < 1e-9, `top ${within.top}`);
+  });
+
   test("doesn't exist under a 3D or flattening transform", () => {
-    for (const transform of [
-      "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)",
-      "matrix(0, 0, 0, 0, 0, 0)",
+    for (const style of [
+      { transform: "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)" },
+      { transform: "matrix(0, 0, 0, 0, 0, 0)" },
+      { rotate: "y 20deg" },
+      { scale: "0" },
     ]) {
-      setStyle(dialog, { ...borders, transform, width: "150px", height: "100px" });
-      assert.equal(boxWithin(box, dialog), null, transform);
+      setStyle(dialog, { ...borders, ...style, width: "150px", height: "100px" });
+      assert.equal(boxWithin(box, dialog), null, JSON.stringify(style));
     }
   });
 });

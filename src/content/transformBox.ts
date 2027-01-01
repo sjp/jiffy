@@ -1,10 +1,10 @@
 // Where to put the overlay canvas when the <img> is transformed.
 //
 // `getBoundingClientRect()` returns the *axis-aligned* box: for an image that a
-// page has rotated, skewed or scaled with CSS `transform` — its own, or one on a
-// gallery container above it — that rect is the shadow the image casts, not the
-// image. Sizing the canvas from it draws playback upright and too big inside a
-// rotated frame.
+// page has rotated, skewed or scaled with CSS — `transform`, or the separate
+// `rotate` and `scale` — its own, or that of a gallery container above it — that
+// rect is the shadow the image casts, not the image. Sizing the canvas from it
+// draws playback upright and too big inside a rotated frame.
 //
 // So we reproduce the transform on the canvas instead. Two pieces are needed:
 // the accumulated matrix (this element's transform and every ancestor's,
@@ -54,6 +54,66 @@ export function parseLinear(value: string): Linear2D | null {
   if (parts.length !== 6 || parts.some((n) => !Number.isFinite(n))) return null;
   const [a = 0, b = 0, c = 0, d = 0] = parts;
   return { a, b, c, d };
+}
+
+/** Degrees in each CSS angle unit. Browsers needn't compute them all to `deg`. */
+const DEGREES: Readonly<Record<string, number>> = {
+  deg: 1,
+  grad: 0.9,
+  rad: 180 / Math.PI,
+  turn: 360,
+};
+const ANGLE_RE = /^([-+.\de]+?)(deg|grad|rad|turn)$/;
+
+const AXES: Readonly<Record<string, readonly number[]>> = {
+  x: [1, 0, 0],
+  y: [0, 1, 0],
+  z: [0, 0, 1],
+};
+
+/**
+ * The linear part of a computed `rotate` value: an angle, after an axis (a letter
+ * or a vector) unless it turns in the plane of the page. `null` if it tips the
+ * element out of that plane. Half a turn about an axis in the plane, as in
+ * `y 180deg`, doesn't: that is a mirror image, as flat as it was.
+ */
+export function parseRotate(value: string | undefined): Linear2D | null {
+  const words = (value ?? "").split(/\s+/).filter(Boolean);
+  const last = words.pop() ?? "none";
+  if (last === "none") return IDENTITY;
+  const [, amount = "", unit = ""] = ANGLE_RE.exec(last) ?? [];
+  const angle = (Number.parseFloat(amount) * (DEGREES[unit] ?? NaN) * Math.PI) / 180;
+  const axis = words.length > 1 ? words.map(Number) : AXES[words[0] ?? "z"];
+  if (axis?.length !== 3 || ![angle, ...axis].every(Number.isFinite)) return null;
+  const length = Math.hypot(...axis);
+  if (length === 0) return IDENTITY; // no axis to turn about
+  const [x = 0, y = 0, z = 0] = axis.map((n) => n / length);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  // How far the page's normal still points along itself, either way round.
+  if (Math.abs(cos + z * z * (1 - cos)) < 1 - EPSILON) return null;
+  return {
+    a: cos + x * x * (1 - cos),
+    b: x * y * (1 - cos) + z * sin,
+    c: x * y * (1 - cos) - z * sin,
+    d: cos + y * y * (1 - cos),
+  };
+}
+
+/**
+ * The linear part of a computed `scale` value: one number for both directions, or
+ * one each. A third, for depth, changes nothing about a flat picture: whatever
+ * could tip that depth into view is 3D itself, and found where it is set.
+ */
+export function parseScale(value: string | undefined): Linear2D | null {
+  const words = (value ?? "").split(/\s+/).filter(Boolean);
+  if (words.length === 0 || words[0] === "none") return IDENTITY;
+  const factors = words.map((word) =>
+    word.endsWith("%") ? Number(word.slice(0, -1)) / 100 : Number(word),
+  );
+  if (factors.length > 3 || !factors.every(Number.isFinite)) return null;
+  const [x = 1, y = x] = factors;
+  return { a: x, b: 0, c: 0, d: y };
 }
 
 /** `outer` applied after `inner`, i.e. the matrix product outer x inner. */
@@ -135,6 +195,22 @@ export function parentElementOrHost(node: Element): Element | null {
 }
 
 /**
+ * What an element's own style does to it: the `rotate`, `scale` and `transform`
+ * properties, which CSS multiplies in that order. The computed `transform` leaves
+ * the other two out. `null` if any of them is 3D.
+ *
+ * `translate` is left out like every other translation, and its depth too: only a
+ * perspective or a 3D transform would make that show.
+ */
+function ownTransform(style: CSSStyleDeclaration): Linear2D | null {
+  const rotate = parseRotate(style.rotate);
+  const scale = parseScale(style.scale);
+  const transform = parseLinear(style.transform);
+  if (!rotate || !scale || !transform) return null;
+  return multiply(multiply(rotate, scale), transform);
+}
+
+/**
  * Every CSS transform between `el`'s own box and the viewport, multiplied into
  * one matrix (outermost applied last). `null` means the chain contains something
  * a 2D matrix can't express: a 3D transform, or an ancestor `perspective`, which
@@ -151,7 +227,7 @@ export function accumulatedTransform(el: Element, top: Element | null = null): L
     const style = getComputedStyle(node);
     // Only an ancestor's perspective distorts `el`; its own applies to children.
     if (node !== el && style.perspective !== "" && style.perspective !== "none") return null;
-    const local = parseLinear(style.transform);
+    const local = ownTransform(style);
     if (!local) return null;
     if (!isIdentity(local)) matrix = multiply(local, matrix);
     if (node === top) break;

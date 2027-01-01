@@ -94,6 +94,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   player is up, such as a filter that goes away when the pointer is over the
   image's card, are followed too. A mask or filter that refers to an SVG element
   in the page (`url(#…)`) is still left out.
+- An image turned or scaled with the CSS `rotate` and `scale` properties, as
+  Tailwind CSS 4 does, plays at that angle and size. Only `transform` was looked
+  at, so a turned image got an upright player over the whole rectangle around it.
 - A transparent animation shows whatever is behind it on the page, as the image
   does, instead of a box in the nearest background colour.
 - An image in a modal dialog, a popover or a fullscreen element, such as a
