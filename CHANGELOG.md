@@ -97,6 +97,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - An image turned or scaled with the CSS `rotate` and `scale` properties, as
   Tailwind CSS 4 does, plays at that angle and size. Only `transform` was looked
   at, so a turned image got an upright player over the whole rectangle around it.
+- An image in a link or other inline element that has a transform or perspective
+  gets a player that fits it. Browsers ignore those on inline elements, but the
+  player was turned and sized as if they applied.
 - A transparent animation shows whatever is behind it on the page, as the image
   does, instead of a box in the nearest background colour.
 - An image in a modal dialog, a popover or a fullscreen element, such as a

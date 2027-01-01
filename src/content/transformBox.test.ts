@@ -263,6 +263,48 @@ describe("the rotate and scale properties count as well as transform", () => {
   });
 });
 
+describe("an ancestor that can't be transformed is passed over", () => {
+  const turned = { rotate: "90deg", scale: "2", transform: "matrix(0, 1, -1, 0, 0, 0)" };
+
+  test("if it is part of a line of text, or has no box", () => {
+    setStyle(img, { scale: "3" });
+    for (const display of ["inline", "inline list-item", "contents", "ruby", "ruby-text"]) {
+      setStyle(container, { ...turned, display, perspective: "800px" });
+      assert.deepEqual(accumulatedTransform(img), { a: 3, b: 0, c: 0, d: 3 }, display);
+      setStyle(container, { rotate: "x 45deg", display });
+      assert.deepEqual(accumulatedTransform(img), { a: 3, b: 0, c: 0, d: 3 }, `${display}, in 3D`);
+    }
+  });
+
+  test("but not if it is a box in a line, or a part of a table", () => {
+    setStyle(img, {});
+    for (const display of ["inline-block", "inline-flex", "inline-grid", "inline-table"]) {
+      setStyle(container, { rotate: "90deg", display });
+      assertMatrix(accumulatedTransform(img), rotate90, display);
+    }
+    for (const display of ["table-row", "table-cell", "list-item", "flow-root"]) {
+      setStyle(container, { rotate: "90deg", display });
+      assertMatrix(accumulatedTransform(img), rotate90, display);
+    }
+  });
+
+  test("and the image itself counts when inline", () => {
+    setStyle(container, {});
+    setStyle(img, { rotate: "90deg", display: "inline" });
+    assertMatrix(accumulatedTransform(img), rotate90, "an inline image");
+  });
+
+  test("and so do SVG elements, which only call themselves inline", () => {
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    const picture = document.createElement("img");
+    group.appendChild(picture);
+    setStyle(group, { rotate: "90deg", display: "inline" });
+    assertMatrix(accumulatedTransform(picture), rotate90, "an SVG group");
+    setStyle(group, { rotate: "90deg", display: "contents" });
+    assert.deepEqual(accumulatedTransform(picture), IDENTITY, "an SVG group with no box");
+  });
+});
+
 test("the walk steps out of a shadow tree to its host", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);

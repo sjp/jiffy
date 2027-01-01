@@ -210,6 +210,31 @@ function ownTransform(style: CSSStyleDeclaration): Linear2D | null {
   return multiply(multiply(rotate, scale), transform);
 }
 
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+// The `display` values of boxes that CSS transforms and perspective pass over:
+// those that flow as part of a line of text, and no box at all. Their computed
+// style still has the values, as if they applied.
+const UNTRANSFORMABLE = new Set([
+  "inline",
+  "inline list-item",
+  "contents",
+  "ruby",
+  "ruby-base",
+  "ruby-text",
+]);
+
+/**
+ * Whether transforms on an ancestor of the image have any effect. Not for the
+ * image itself: that is a replaced element, which can be transformed inline too.
+ */
+function isTransformable(node: Element, style: CSSStyleDeclaration): boolean {
+  // SVG elements aren't laid out as CSS boxes, and `inline` is only what their
+  // `display` says by default.
+  if (style.display !== "contents" && node.namespaceURI === SVG_NAMESPACE) return true;
+  return !UNTRANSFORMABLE.has(style.display);
+}
+
 /**
  * Every CSS transform between `el`'s own box and the viewport, multiplied into
  * one matrix (outermost applied last). `null` means the chain contains something
@@ -225,11 +250,13 @@ export function accumulatedTransform(el: Element, top: Element | null = null): L
   let node: Element | null = el;
   while (node) {
     const style = getComputedStyle(node);
-    // Only an ancestor's perspective distorts `el`; its own applies to children.
-    if (node !== el && style.perspective !== "" && style.perspective !== "none") return null;
-    const local = ownTransform(style);
-    if (!local) return null;
-    if (!isIdentity(local)) matrix = multiply(local, matrix);
+    if (node === el || isTransformable(node, style)) {
+      // Only an ancestor's perspective distorts `el`; its own applies to children.
+      if (node !== el && style.perspective !== "" && style.perspective !== "none") return null;
+      const local = ownTransform(style);
+      if (!local) return null;
+      if (!isIdentity(local)) matrix = multiply(local, matrix);
+    }
     if (node === top) break;
     node = parentElementOrHost(node);
   }
