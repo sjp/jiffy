@@ -107,6 +107,7 @@ function deferredSource(residentIndexes: number[]): FrameSource & {
     frameCount: 10,
     withBitmap: lend,
     withImage: lend,
+    isResident: (index) => residentIndexes.includes(index),
     close() {},
     settle(index: number) {
       pending.get(index)?.();

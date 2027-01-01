@@ -182,6 +182,11 @@ test("playing forwards lends the work canvas and caches nothing", async () => {
   // A seek back is produced and cached, and lent from the canvas all the same.
   assert.deepEqual(await source.withImage(1, value), { canvas: true, value: 2 }, "a seek");
   assert.equal(snapshots.count, 1, "a frame reached by a seek is cached");
+  assert.deepEqual(
+    [-1, 0, 1, 2].map((i) => source.isResident(i)),
+    [true, true, true, false],
+    "the source can say what it has: the keyframe and the cached frame",
+  );
   assert.ok(!(source.withImage(1, value) instanceof Promise), "so asking again is a hit");
   // Forwards from the seek is sequential again.
   await source.withImage(2, value);

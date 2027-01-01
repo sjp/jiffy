@@ -102,13 +102,16 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
     return result;
   };
 
+  const clampIndex = (index: number): number =>
+    Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
+
   /** Lend frame `index` from wherever it already is, or queue a render. */
   const lend = <R>(
     index: number,
     borrow: (image: ImageBitmap | OffscreenCanvas) => R,
     lendCanvas: boolean,
   ): R | Promise<R> => {
-    const i = Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
+    const i = clampIndex(index);
     const sequential = i === previous + 1;
     previous = i;
     const own = resident?.(i);
@@ -134,6 +137,10 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
       paint: (image: ImageBitmap | OffscreenCanvas) => R,
     ): R | Promise<R> {
       return lend(index, paint, true);
+    },
+    isResident(index: number): boolean {
+      const i = clampIndex(index);
+      return resident?.(i) !== undefined || cache.has(i);
     },
     close(): void {
       closed = true;

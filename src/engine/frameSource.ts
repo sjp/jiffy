@@ -172,6 +172,13 @@ export interface FrameSource {
    */
   withImage<R>(index: number, paint: (image: ImageBitmap | OffscreenCanvas) => R): R | Promise<R>;
   /**
+   * Whether `withBitmap` and `withImage` would answer for frame `index` (clamped
+   * the same way) before they return. Only a look: it doesn't count as a request.
+   * It lets a caller that is already waiting for one frame show another that
+   * costs nothing, without queueing work when there is work to do.
+   */
+  isResident(index: number): boolean;
+  /**
    * Surrender everything this source holds, leaving it closed and unusable.
    * How the finished frames cross a thread boundary: the worker decode path
    * builds a source, detaches it, and posts the data (see
@@ -616,6 +623,7 @@ export function createBitmapSource(
     // Every frame is already a bitmap, so there's no cheaper thing to lend.
     withImage: <R>(index: number, paint: (image: ImageBitmap | OffscreenCanvas) => R): R =>
       paint(at(index)),
+    isResident: () => true,
     close(): void {
       for (const bitmap of bitmaps) bitmap.close();
       bitmaps.length = 0;
