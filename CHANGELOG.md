@@ -44,18 +44,6 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   **Allow on all sites** checkbox row are 44px tall too.
 - The player bar's shortcuts no longer act on keys held with Ctrl, Cmd or Alt,
   so browser shortcuts such as Alt+← (back) work while the bar has focus.
-
-- The README now has a Known limitations section. It explains that an animated
-  AVIF plays forwards smoothly but can be slow to play in reverse, in the
-  backward half of ping-pong, or when stepping or scrubbing backwards, because
-  each frame there has to be rebuilt from the last full frame before it. It
-  also covers images turned in 3D, which get an upright player; pages whose
-  Content Security Policy keeps the decode on the page's main thread in Chrome;
-  images inside closed shadow roots, which can't be picked; and a still PNG,
-  WebP or AVIF opened on its own, which reports "Not an animated image".
-- The README no longer says that Firefox for Android can't play animated AVIF.
-  MDN lists the WebCodecs image decoder it needs in Firefox 133 and later, on
-  Android as well as desktop, and Jiffy requires Firefox 142.
 - A player scrolled out of view stops drawing frames until it comes back, which
   saves CPU and battery on long pages with several players. Playback carries on
   in the meantime, so it is at the right point when it reappears.
