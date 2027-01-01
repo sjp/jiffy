@@ -84,15 +84,23 @@ export interface Toast {
 /**
  * Show a toast anchored at viewport coordinates `clientX`/`clientY`. When
  * `onCancel` is given, a ✕ button is shown (used for the cancellable "Loading…"
- * state); clicking it dismisses the toast and invokes the callback.
+ * state); clicking it dismisses the toast and invokes the callback. `img` is the
+ * image the message is about: in a modal dialog, the toast has to be inside it to
+ * be seen or clicked.
  */
-export function showToast(clientX: number, clientY: number, onCancel?: () => void): Toast {
+export function showToast(
+  clientX: number,
+  clientY: number,
+  onCancel?: () => void,
+  img?: Element,
+): Toast {
   const { shadow, place, remove } = createHost({
     position: "fixed",
     zIndex: HOST_Z_INDEX,
     mode: "open",
     css: TOAST_CSS,
     pointerEvents: "none",
+    anchor: img,
   });
   place(clientX, clientY);
 

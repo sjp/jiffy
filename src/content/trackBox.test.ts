@@ -160,6 +160,25 @@ test("a CSS transition or animation on the chain repositions", () => {
   card.remove();
 });
 
+// Neither need resize or scroll anything, but the image enters or leaves the top
+// layer, and what covers it has to follow.
+test("a dialog around the image toggling, or fullscreen, repositions", () => {
+  const dialog = document.createElement("dialog");
+  document.body.appendChild(dialog);
+  const { calls, stop } = setup(dialog);
+  dialog.dispatchEvent(new window.Event("toggle")); // doesn't bubble
+  flushFrame();
+  assert.equal(calls(), 2, "the dialog opening or closing repositions");
+  document.dispatchEvent(new window.Event("fullscreenchange", { bubbles: true }));
+  flushFrame();
+  assert.equal(calls(), 3, "so does entering or leaving fullscreen");
+  stop();
+  document.dispatchEvent(new window.Event("fullscreenchange", { bubbles: true }));
+  flushFrame();
+  assert.equal(calls(), 3, "nothing after teardown");
+  dialog.remove();
+});
+
 // A hover fade on some unrelated button can't move the image.
 test("a transition elsewhere on the page is ignored", () => {
   const { calls, stop } = setup();

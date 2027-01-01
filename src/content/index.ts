@@ -204,7 +204,7 @@ function updateHighlight(): void {
   }
   // Created on the first candidate rather than on entering pick mode, so a pick
   // that never hovers an image adds nothing to the page.
-  (highlight ??= createHighlight()).show(img.getBoundingClientRect());
+  (highlight ??= createHighlight()).show(img.getBoundingClientRect(), img);
 }
 
 /**
@@ -234,15 +234,20 @@ function onPickScroll(): void {
 }
 
 /**
- * Build a status callback that drives a toast anchored at the given viewport
- * point. The toast is created lazily on the first status, so a pick that reports
+ * Build a status callback that drives a toast about `img`, anchored at the given
+ * viewport point. The toast is created lazily on the first status, so a pick that reports
  * nothing (such as one that turns a player back off) leaves nothing on screen;
  * the "Loading…" message clears when the overlay mounts or the image leaves the
  * page, while the terminal messages auto-dismiss.
  */
-function toastReporter(clientX: number, clientY: number, onCancel?: () => void): StatusFn {
+function toastReporter(
+  img: HTMLImageElement,
+  clientX: number,
+  clientY: number,
+  onCancel?: () => void,
+): StatusFn {
   let toast: ReturnType<typeof showToast> | null = null;
-  const ensure = () => (toast ??= showToast(clientX, clientY, onCancel));
+  const ensure = () => (toast ??= showToast(clientX, clientY, onCancel, img));
   // Every outcome comes through here. The toast is reused from the "Loading…"
   // state, so without this the ✕ would sit next to "Couldn't load this image"
   // for the whole auto-dismiss with nothing left to cancel.
@@ -303,7 +308,7 @@ async function togglePlayer(
   clientY: number,
 ): Promise<void> {
   let cancelled = false;
-  const report = toastReporter(clientX, clientY, () => {
+  const report = toastReporter(img, clientX, clientY, () => {
     cancelled = true;
     player?.teardown(img);
   });

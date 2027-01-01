@@ -18,6 +18,18 @@
 // case still not handled: the coordinate space is scaled or rotated, not just
 // moved, and correcting an origin can't undo that.
 //
+// **Unless the image is in a modal dialog, an open popover or a fullscreen
+// element.** Those paint above all of <html> (see ./topLayer), so there the host
+// goes inside that element, and `settle()` moves it in and out as they open and
+// close. Being a mere child of it is rarely enough: a dialog scrolls or clips
+// what runs past its edge, and a control bar is often wider than the image it
+// belongs to. So the host is itself made a popover, which puts it in the top
+// layer in its own right: above the dialog, not clipped, scrolled, faded or
+// transformed by it, and placed in page coordinates as ever. Being inside the
+// dialog is still what lets it be clicked and focused. A host that is exactly as
+// big as the image, and should scroll and fade with it, can ask to be drawn
+// inside instead.
+//
 // **Whether the page can reach inside.** A closed shadow root is not decoration
 // for the overlay: its canvas holds decoded pixels that the page's own script is
 // not allowed to read (Jiffy's background tier fetches cross-origin images the
@@ -30,6 +42,7 @@
 // `composedPath()` leaves the tree out, for the content script's own document
 // listeners too. The toast and the pick highlight hold nothing of the kind and
 // stay open.
+import { topLayerPlace } from "./topLayer";
 
 // `contain` values that make an element a containing block, and the
 // `will-change` values that promise one of the properties that would.
@@ -117,6 +130,17 @@ function bodyOrRoot(): Element {
   return body?.localName === "body" ? body : document.documentElement;
 }
 
+/** What a host is attached to, once settled. */
+export interface HostPlace {
+  /** The top-layer element the image is in, or is; null on the ordinary page. */
+  readonly top: Element | null;
+  /**
+   * The same element if the host is drawn inside it, which makes `place()` take
+   * coordinates within it (see `boxWithin`). Null everywhere else.
+   */
+  readonly within: Element | null;
+}
+
 export interface MountedHost {
   /** The host element in the page. Size, transform and display live here. */
   readonly host: HTMLDivElement;
@@ -124,13 +148,20 @@ export interface MountedHost {
   readonly shadow: ShadowRoot;
   /**
    * Move the host's top-left corner to `x`/`y` — page coordinates for an
-   * `absolute` host, viewport coordinates for a `fixed` one.
+   * `absolute` host, viewport coordinates for a `fixed` one, and the container's
+   * own for a host drawn inside one (see {@link HostPlace}).
    *
    * `this: void` because every caller destructures this off the returned
    * object; the implementation is a closure over `createHost`'s locals and
    * never reads `this`, and saying so keeps `unbound-method` quiet.
    */
   place(this: void, x: number, y: number): void;
+  /**
+   * Attach the host wherever `anchor` (by default the one it was created with)
+   * now needs it, and say where that is. Cheap when nothing changed, so it can be
+   * called before every `place()`.
+   */
+  settle(this: void, anchor?: Element): HostPlace;
   /** Remove the host, and everything in its shadow tree, from the page. */
   remove(this: void): void;
 }
@@ -148,7 +179,36 @@ export interface HostOptions {
   css?: string;
   /** Pass `"none"` so the host never intercepts the page's own interaction. */
   pointerEvents?: "none";
+  /**
+   * The image this host belongs to. Inside a modal dialog, popover or fullscreen
+   * element, the host is attached there. Without one it stays on the page.
+   */
+  anchor?: Element;
+  /**
+   * Whether to draw the host as a plain child of `container`, to scroll and be
+   * clipped with it. Asked each time it settles; if not, it goes on top.
+   */
+  drawInside?: (container: Element) => boolean;
 }
+
+// A popover has a backdrop of its own. It is transparent, unless the page's rules
+// for `::backdrop` were written with only its own dialogs in mind: then a whole
+// screen of them would come between the dialog and the host.
+const NO_BACKDROP_CSS = ":host::backdrop { display: none !important; }";
+
+// What using a control sets off. See where they are stopped.
+const INPUT_EVENTS = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "touchstart",
+  "touchend",
+  "click",
+  "dblclick",
+  "keydown",
+  "keyup",
+];
 
 /**
  * Create a host element with a shadow root, insert it, and return the handles
@@ -156,6 +216,12 @@ export interface HostOptions {
  */
 export function createHost(options: HostOptions): MountedHost {
   const host = document.createElement("div");
+  // Start from nothing: the browser gives popovers a border, a background and a
+  // size, and a page's rule for what is in its dialogs (`dialog > *`) would reach
+  // the host as well. Visibility is still inherited, so that the host is hidden
+  // along with what it is in.
+  host.style.all = "initial";
+  host.style.visibility = "inherit";
   host.style.position = options.position;
   host.style.margin = "0";
   host.style.padding = "0";
@@ -166,8 +232,7 @@ export function createHost(options: HostOptions): MountedHost {
   // An `absolute` host goes on <html> so a positioned <body> can't shift it; a
   // `fixed` one resolves against the viewport wherever it sits, so it stays in
   // <body> where page tooling expects an extension's chrome to be.
-  const parent = options.position === "absolute" ? document.documentElement : bodyOrRoot();
-  parent.appendChild(host);
+  const pageParent = options.position === "absolute" ? document.documentElement : bodyOrRoot();
 
   const shadow = host.attachShadow({ mode: options.mode });
   if (options.css !== undefined) {
@@ -180,12 +245,88 @@ export function createHost(options: HostOptions): MountedHost {
     style.textContent = options.css;
     shadow.appendChild(style);
   }
+  const noBackdrop = document.createElement("style");
+  noBackdrop.textContent = NO_BACKDROP_CSS;
+  shadow.appendChild(noBackdrop);
+
+  let anchor = options.anchor;
+  let container: Element | null = null;
+  /** The host is a popover, in the top layer in its own right. */
+  let lifted = false;
+
+  /** Moving or hiding an element takes the focus from it; give it back after. */
+  const keepingFocus = (move: () => void): void => {
+    const focused = shadow.activeElement;
+    move();
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+  };
+
+  const show = (): void => {
+    try {
+      // "manual", so that it neither closes the page's own popovers nor closes
+      // with them, and Escape passes it by.
+      host.setAttribute("popover", "manual");
+      host.showPopover();
+    } catch (err) {
+      // It still shows as an ordinary child of the container.
+      console.debug("[jiffy] could not put the host in the top layer", err);
+    }
+  };
+
+  // The top layer stacks in the order things entered it, so a dialog that closes
+  // and opens again comes back above a host that never left.
+  const onContainerToggle = (event: Event): void => {
+    if (!lifted || (event as ToggleEvent).newState !== "open") return;
+    keepingFocus(() => {
+      host.removeAttribute("popover");
+      show();
+    });
+  };
+
+  // The container's own handlers now hear what goes on in the host. Many a
+  // lightbox closes on any click inside it, or turns the page on an arrow key;
+  // neither is meant when the click or key was for Jiffy.
+  const onInput = (event: Event): void => {
+    if (container) event.stopPropagation();
+  };
+  for (const type of INPUT_EVENTS) host.addEventListener(type, onInput, { passive: true });
+
+  const settle = (newAnchor = anchor): HostPlace => {
+    anchor = newAnchor;
+    const found = anchor ? topLayerPlace(anchor, container) : { container: null, alone: false };
+    const inside = found.container !== null && !found.alone;
+    const lift = found.alone || (inside && !options.drawInside?.(found.container));
+    // A custom element shows its shadow tree, and children only if it has a slot
+    // for them.
+    const parent = found.container ? (found.container.shadowRoot ?? found.container) : pageParent;
+    if (host.parentNode !== parent || lift !== lifted) {
+      keepingFocus(() => {
+        host.removeAttribute("popover");
+        if (host.parentNode !== parent) parent.appendChild(host);
+        if (lift) show();
+      });
+      lifted = lift;
+    }
+    if (container !== found.container) {
+      container?.removeEventListener("toggle", onContainerToggle);
+      container = found.container;
+      container?.addEventListener("toggle", onContainerToggle);
+    }
+    return {
+      top: found.alone && anchor ? anchor : container,
+      within: lifted ? null : container,
+    };
+  };
+  settle();
 
   return {
     host,
     shadow,
+    settle,
     place(x, y) {
-      if (options.position === "fixed") {
+      // In the top layer there is no containing block but the page's own, and a
+      // host drawn inside a container is given coordinates that already fit.
+      if (options.position === "fixed" || lifted || container) {
         host.style.left = `${x}px`;
         host.style.top = `${y}px`;
         return;
@@ -197,6 +338,7 @@ export function createHost(options: HostOptions): MountedHost {
       host.style.top = `${y - origin.y}px`;
     },
     remove() {
+      container?.removeEventListener("toggle", onContainerToggle);
       host.remove();
     },
   };

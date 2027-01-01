@@ -125,6 +125,10 @@ still work while the bar has focus. The same list is on the bar itself: press
   transform or a perspective can't be matched that way, so the player covers
   the rectangle the image takes up on screen instead, upright, and won't line
   up with the tilted image.
+- **No controls while an image itself is fullscreen.** When a page makes just the
+  image fullscreen, rather than something around it, browsers leave no place for
+  the player bar. The animation stays as it was, and the bar is back when you
+  leave fullscreen.
 - **Strict pages decode on the main thread.** Jiffy normally decodes an image
   in a background worker. In Chrome, a page whose Content Security Policy
   doesn't allow `blob:` workers stops that worker from starting, so Jiffy

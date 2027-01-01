@@ -74,8 +74,11 @@ export interface HighlightRect {
 
 /** A live highlight box: move it over a candidate, hide it, or remove it. */
 export interface Highlight {
-  /** Draw the box over `rect` (viewport coordinates), showing it if hidden. */
-  show(rect: HighlightRect): void;
+  /**
+   * Draw the box over `rect` (viewport coordinates), showing it if hidden. `img`
+   * is the image there: in a modal dialog, the box has to be inside it to be seen.
+   */
+  show(rect: HighlightRect, img?: Element): void;
   /** Hide the box, leaving it ready to show again. */
   hide(): void;
   /** Remove the box from the page for good (idempotent). */
@@ -87,7 +90,7 @@ export interface Highlight {
  * the duration of a pick; `destroy()` leaves nothing behind.
  */
 export function createHighlight(): Highlight {
-  const { host, shadow, place, remove } = createHost({
+  const { host, shadow, place, settle, remove } = createHost({
     position: "fixed",
     zIndex: HOST_Z_INDEX,
     mode: "open",
@@ -108,8 +111,9 @@ export function createHighlight(): Highlight {
   let removed = false;
 
   return {
-    show(rect) {
+    show(rect, img) {
       if (removed) return;
+      settle(img);
       place(rect.left, rect.top);
       host.style.width = `${rect.width}px`;
       host.style.height = `${rect.height}px`;

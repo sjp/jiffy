@@ -12,6 +12,7 @@ import type { FrameActions } from "../ui/Controls";
 import type { FrameExport } from "./exportFrame";
 import { createHost } from "./host";
 import { showToast } from "./toast";
+import { isFullscreen } from "./topLayer";
 import { trackImageBox } from "./trackBox";
 
 import controlsCss from "../ui/controls.css";
@@ -41,6 +42,13 @@ function viewportSize(): { width: number; height: number } {
   };
 }
 
+/** The element with the focus, looked for inside the page's open shadow trees too. */
+function focusedElement(): Element | null {
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  return focused;
+}
+
 /**
  * Mount the controls in a shadow root anchored to `img`. Returns a teardown
  * function that unmounts Preact, detaches listeners, and removes the host.
@@ -63,11 +71,12 @@ export function mountControls(
   // exports them, and a page that could reach in could step through the frames
   // and work the menu. The content script keeps its own reference to the root,
   // which is all Preact needs.
-  const { host, shadow, place, remove } = createHost({
+  const { host, shadow, place, settle, remove } = createHost({
     position: "absolute",
     zIndex: HOST_Z_INDEX,
     mode: "closed",
     css: controlsCss,
+    anchor: img,
   });
 
   // User drag offset, in page pixels, relative to the default anchored spot.
@@ -91,6 +100,11 @@ export function mountControls(
   // offset* (the host is laid out by the time reposition first runs, after the
   // Preact render).
   const reposition = (): void => {
+    settle(); // first, as it may move the bar into or out of a dialog
+    // An image that is fullscreen by itself has no inside to put the bar in, and
+    // Chrome makes everything outside it inert. Better no bar until the image is
+    // back in the page than one that shows and doesn't answer.
+    host.style.visibility = isFullscreen(img) ? "hidden" : "inherit";
     const rect = img.getBoundingClientRect();
     const w = host.offsetWidth;
     const h = host.offsetHeight;
@@ -189,7 +203,7 @@ export function mountControls(
   // not the image's — is the honest anchor.
   const notify = (text: string): void => {
     const rect = host.getBoundingClientRect();
-    showToast(rect.left, rect.top).set(text, EXPORT_TOAST_MS);
+    showToast(rect.left, rect.top, undefined, img).set(text, EXPORT_TOAST_MS);
   };
 
   const report = (work: Promise<void>, done: string, failed: string): void => {
@@ -214,7 +228,7 @@ export function mountControls(
 
   // Where focus was when the bar appeared, for putting it back when the bar goes
   // away (see releaseFocus).
-  const focusedBefore = document.activeElement;
+  const focusedBefore = focusedElement();
 
   /**
    * Hand focus back before the host is removed. Losing it to <body> strands a
@@ -223,16 +237,17 @@ export function mountControls(
    * (reconcile), so this has to be conditional on actually holding the focus.
    */
   const releaseFocus = (): void => {
-    // Focus inside a shadow tree, open or closed, is reported to the document as
-    // the host that contains it.
-    if (document.activeElement !== host) return;
+    // Focus inside a shadow tree, open or closed, is reported outside it as the
+    // host that contains it. The bar's own host may be in one of the page's.
+    if ((host.getRootNode() as Document | ShadowRoot).activeElement !== host) return;
     if (
       focusedBefore instanceof HTMLElement &&
       focusedBefore.isConnected &&
       focusedBefore !== document.body
     ) {
       focusedBefore.focus();
-      return;
+      // It can't take the focus if a modal dialog has opened over it since.
+      if (focusedElement() === focusedBefore) return;
     }
     // Nothing to go back to — a pick usually starts from a click on the page
     // with nothing focused. Park on the image the bar was about. An <img> takes

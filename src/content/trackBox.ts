@@ -17,7 +17,16 @@ const SCROLL_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 // ancestor. `transitionrun` catches one as it begins (a gallery spinning an image
 // round); the end events catch the value it lands on. A cancelled transition
 // stops at a new value too, so it counts as an end.
-const STYLE_EVENTS = ["transitionrun", "transitionend", "transitioncancel", "animationend"];
+//
+// `toggle` is a dialog or popover around the image opening or closing, which takes
+// it into or out of the top layer.
+const STYLE_EVENTS = [
+  "transitionrun",
+  "transitionend",
+  "transitioncancel",
+  "animationend",
+  "toggle",
+];
 const STYLE_EVENT_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 
 // The attributes a script writes to fade, move or turn an element: its inline
@@ -51,6 +60,8 @@ export function trackImageBox(img: Element, onChange: () => void): () => void {
 
   window.addEventListener("scroll", schedule, SCROLL_OPTS);
   window.addEventListener("resize", schedule, { passive: true });
+  // Going fullscreen needn't resize the image, but what covers it has to move.
+  window.addEventListener("fullscreenchange", schedule, SCROLL_OPTS);
 
   // The image also moves when something *around* it resizes and reflows the
   // content it sits in: a cookie banner collapsing, an accordion opening, a web
@@ -99,6 +110,7 @@ export function trackImageBox(img: Element, onChange: () => void): () => void {
     stopped = true;
     window.removeEventListener("scroll", schedule, SCROLL_OPTS);
     window.removeEventListener("resize", schedule);
+    window.removeEventListener("fullscreenchange", schedule, SCROLL_OPTS);
     resizeObserver.disconnect();
     for (const node of chain) {
       for (const type of STYLE_EVENTS) {

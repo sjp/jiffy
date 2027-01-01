@@ -170,7 +170,11 @@ describe("where a host is attached, and what it exposes", () => {
       "a closed root gives page script no way to the decoded pixels",
     );
     assert.equal(absolute.host.style.zIndex, "5");
-    assert.equal(absolute.host.style.pointerEvents, "", "pointer events are left alone by default");
+    assert.equal(
+      absolute.host.style.pointerEvents,
+      "initial",
+      "a host takes pointer events by default, whatever the page's own do",
+    );
   });
 
   test("an absolute host is placed in page coordinates", () => {

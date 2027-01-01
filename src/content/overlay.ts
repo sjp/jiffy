@@ -15,7 +15,8 @@ import type { FrameSource } from "../engine/frameSource";
 import type { Engine } from "../engine/types";
 import { createHost } from "./host";
 import { trackImageBox } from "./trackBox";
-import { overlayBox } from "./transformBox";
+import { boxWithin, overlayBox, parentElementOrHost } from "./transformBox";
+import type { OverlayBox } from "./transformBox";
 
 export interface Overlay {
   canvas: HTMLCanvasElement;
@@ -40,8 +41,12 @@ const IMAGEDOC_BACKDROP = "rgb(230, 230, 230)";
  * transparent pixels reveal the page background rather than the img's container
  * background; applying the effective colour as the canvas's CSS
  * background-color corrects this.
+ *
+ * `top` is the top-layer element `el` is in, if any. The canvas is then mounted in
+ * there, over whatever is behind the image, and the page's own background isn't:
+ * a lightbox without one of its own shows its backdrop.
  */
-function getEffectiveBgColor(el: Element): string {
+function getEffectiveBgColor(el: Element, top: Element | null): string {
   let node: Element | null = el;
   while (node) {
     const style = getComputedStyle(node);
@@ -66,7 +71,8 @@ function getEffectiveBgColor(el: Element): string {
     if (style.backgroundImage !== "none") return "";
     const color = style.backgroundColor;
     if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent") return color;
-    node = node.parentElement;
+    if (node === top) return "";
+    node = top ? parentElementOrHost(node) : node.parentElement;
   }
   return "";
 }
@@ -85,6 +91,11 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     zIndex: OVERLAY_Z_INDEX,
     mode: "closed", // decoded pixels stay out of the page's reach
     pointerEvents: "none", // don't intercept page interaction
+    anchor: img,
+    // Inside a dialog, scroll and fade with the image, unless the dialog has a
+    // transform that the canvas can't be placed under (see boxWithin).
+    drawInside: (container) =>
+      boxWithin(overlayBox(img, container), container as HTMLElement) !== null,
   });
   // Any transform we mirror onto the host is measured from the untransformed
   // box's top-left corner (see ./transformBox), so that is the origin it has to
@@ -98,22 +109,17 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   canvas.width = source.width || img.naturalWidth;
   canvas.height = source.height || img.naturalHeight;
 
-  // Base styling. The display box is the host's, set per-reposition, and the
-  // canvas fills it. Copying the img's object-fit/position lets the canvas — a
-  // replaced element whose intrinsic size is its buffer — reproduce the page's
-  // fit/crop intent natively.
+  // Base styling; the size is set per-reposition. Copying the img's
+  // object-fit/position lets the canvas — a replaced element whose intrinsic size
+  // is its buffer — reproduce the page's fit/crop intent natively.
   const computed = getComputedStyle(img);
   Object.assign(canvas.style, {
     display: "block",
-    width: "100%",
-    height: "100%",
     margin: "0",
     padding: "0",
     border: "0",
     boxSizing: "border-box",
-    objectFit: computed.objectFit,
     objectPosition: computed.objectPosition,
-    backgroundColor: getEffectiveBgColor(img),
     // The page's own rounding and clipping — a circular avatar, an image cut to
     // a shape — apply to the img, not to a canvas sitting on top of it. Copying
     // them keeps the playback the same shape as the picture it replaces; both
@@ -147,34 +153,73 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   const ctx = canvas.getContext("2d");
 
   /**
-   * Take the img's current opacity onto the canvas.
+   * Take the img's current opacity and fit onto the canvas.
    *
-   * Read live rather than snapshotted at mount, because it is the one thing
+   * Read live rather than snapshotted at mount. The opacity is the one thing
    * about the image that routinely changes underneath a player: a lazy-loader
    * that fades its image in after `load` would otherwise leave the canvas stuck
    * at the `opacity: 0` the pick caught it at, and a hover rule that dims the
    * image would leave the canvas at full strength. The img's own opacity is
    * untouched by us (see the visibility hide above), so this is the page's own
-   * current value.
+   * current value. The fit changes when the image itself goes fullscreen, where
+   * the browser letterboxes it instead of stretching it.
    */
-  const syncOpacity = (): void => {
-    canvas.style.opacity = getComputedStyle(img).opacity;
+  const syncStyle = (): void => {
+    const { opacity, objectFit } = getComputedStyle(img);
+    canvas.style.opacity = opacity;
+    canvas.style.objectFit = objectFit;
   };
 
   /**
-   * Lay the host over the img's current border-box, in page coordinates, and
-   * mirror whatever CSS transform the page has on it (see ./transformBox).
+   * How much of `box`, placed inside `container`, can show without giving the
+   * container more to scroll than the page put in it. An image in a scrolling
+   * pane within a dialog has a box that runs on past the dialog's edge; the pane
+   * cuts the image off there, but nothing does the canvas.
+   */
+  const fitWithin = (box: OverlayBox, container: Element): { width: number; height: number } => {
+    const right = box.left + box.width;
+    const bottom = box.top + box.height;
+    if (
+      box.transform !== "none" ||
+      (right <= container.clientWidth && bottom <= container.clientHeight)
+    ) {
+      return box;
+    }
+    // Only the page's own content may count, so measure without the host.
+    mounted.host.style.width = mounted.host.style.height = "0";
+    return {
+      width: Math.max(0, Math.min(box.width, container.scrollWidth - box.left)),
+      height: Math.max(0, Math.min(box.height, container.scrollHeight - box.top)),
+    };
+  };
+
+  /** The top-layer element the background colour was worked out for. */
+  let backgroundFor: Element | null | undefined;
+
+  /**
+   * Lay the host over the img's current border-box, and mirror whatever CSS
+   * transform the page has on it (see ./transformBox).
    *
    * The transform chain is re-read every time rather than cached at mount: a
    * page is free to rotate or scale the image while the player is up.
    */
   const reposition = (): void => {
-    const box = overlayBox(img);
-    mounted.host.style.width = `${box.width}px`;
-    mounted.host.style.height = `${box.height}px`;
+    const { top, within } = mounted.settle();
+    const onPage = overlayBox(img, top);
+    const box = (within && boxWithin(onPage, within as HTMLElement)) ?? onPage;
+    const shown = within ? fitWithin(box, within) : box;
+    mounted.host.style.width = `${shown.width}px`;
+    mounted.host.style.height = `${shown.height}px`;
+    mounted.host.style.overflow = shown === box ? "visible" : "hidden";
+    canvas.style.width = `${box.width}px`;
+    canvas.style.height = `${box.height}px`;
     mounted.host.style.transform = box.transform;
     mounted.place(box.left, box.top);
-    syncOpacity();
+    syncStyle();
+    if (backgroundFor !== top) {
+      canvas.style.backgroundColor = getEffectiveBgColor(img, top);
+      backgroundFor = top;
+    }
   };
 
   // Bumped on every draw request, so a bitmap that arrives after a newer frame

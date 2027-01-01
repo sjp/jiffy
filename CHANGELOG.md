@@ -87,6 +87,14 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- An image in a modal dialog, a popover or a fullscreen element, such as a
+  lightbox, can be played. The browser draws those above everything else on the
+  page, so the player, the pick outline and Jiffy's messages were hidden behind
+  them: the image just vanished. They now go inside the dialog and follow the
+  image when it closes, reopens or goes fullscreen. Clicks and keys on the player
+  bar don't reach the dialog, so a lightbox that closes on any click stays open.
+  While an image is fullscreen all by itself, it plays without the bar, which
+  is back when it leaves fullscreen.
 - An image that the page changes while Jiffy is loading it, as carousels and
   lazy-loaders do, plays the new picture. The old picture's animation used to
   be put over the new one and stay there. An image removed from the page during
