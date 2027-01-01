@@ -286,13 +286,17 @@ Chrome for Testing on first run — picks an animated GIF on a fixture page, and
 reads the frame back off a screenshot. That is the only coverage for the parts
 that exist only in the extension runtime: the `browser.*` namespace, the decode
 worker's `blob:` fallback, the background fetch port, and where the overlay
-actually lands on a transformed page. Chrome for Testing has no linux-arm64
-build, so on that platform point it at a local browser:
-`JIFFY_SMOKE_CHROME=/usr/bin/chromium npm run test:smoke`. Add
-`JIFFY_SMOKE_HEADFUL=1` to watch it run. It is a Vitest test too, in
-`smoke/smoke.test.ts`, with its own `vitest.smoke.config.ts` so that `npm test`
-never needs a browser. Its tests run in order as the steps of one session, each
-on the page the one before left behind, so `-t` can't pick out a single step.
+actually lands on a transformed page. Set `JIFFY_SMOKE_CHANNEL=stable` to run it
+in the current stable Chrome instead, as a weekly workflow does
+(`.github/workflows/smoke-stable.yml`, which can also be started by hand), to
+notice a change in Chrome that breaks Jiffy. Chrome for Testing has no
+linux-arm64 build as old as the minimum version, so on that platform use the
+stable channel or a local browser:
+`JIFFY_SMOKE_CHROME=/usr/bin/chromium npm run test:smoke`. Add `JIFFY_SMOKE_HEADFUL=1` to watch it run. It is a Vitest test
+too, in `smoke/smoke.test.ts`, with its own `vitest.smoke.config.ts` so that
+`npm test` never needs a browser. Its tests run in order as the steps of one
+session, each on the page the one before left behind, so `-t` can't pick out a
+single step.
 
 ### Load your local build
 

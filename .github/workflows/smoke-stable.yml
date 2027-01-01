@@ -1,0 +1,36 @@
+name: Smoke test on stable Chrome
+
+# CI runs the smoke test in the oldest Chrome the manifest supports, but most
+# users have the newest. This looks for changes in Chrome rather than in Jiffy,
+# so it runs on a schedule and never holds up a push. GitHub disables schedules
+# in a public repository after 60 days without activity; if that happens, turn
+# the workflow back on from the Actions tab.
+on:
+  schedule:
+    # Mondays, off the hour: scheduled runs are delayed most at the top of one.
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-stable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:chrome
+
+      # The browser isn't cached, unlike in CI: stable has usually moved on by
+      # the next weekly run, and GitHub drops a cache unused for a week anyway.
+      - run: npm run test:smoke
+        env:
+          JIFFY_SMOKE_CHANNEL: stable

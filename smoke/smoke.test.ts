@@ -21,6 +21,7 @@
 // a cross-origin image alongside the same-origin one.
 //
 //   npm run test:smoke              # downloads the pinned Chrome if needed
+//   JIFFY_SMOKE_CHANNEL=stable npm run test:smoke   # what most users have
 //   JIFFY_SMOKE_CHROME=/usr/bin/chromium npm run test:smoke
 //   JIFFY_SMOKE_HEADFUL=1 npm run test:smoke   # watch it happen
 //
@@ -34,10 +35,12 @@
 // Which Chrome: the milestone in `dist-chrome/manifest.json`'s
 // `minimum_chrome_version`, resolved to a Chrome for Testing build. That is the
 // point of the exercise — if the floor is a lie, this fails on the build the
-// store would serve to those users. `JIFFY_SMOKE_CHROME` overrides it with a
-// local binary, which is how to run this on a platform Chrome for Testing has
-// no build for (linux-arm64, notably: `@puppeteer/browsers` hands out the x64
-// archive there and it won't execute).
+// store would serve to those users. `JIFFY_SMOKE_CHANNEL` asks for the current
+// build of a release channel instead, to notice a change in Chrome that breaks
+// Jiffy. `JIFFY_SMOKE_CHROME` overrides both with a local binary, which is how
+// to run this on a platform Chrome for Testing has no build for (linux-arm64
+// before milestone 153, notably: `@puppeteer/browsers` hands out the x64 archive
+// there and it won't execute).
 //
 // Chrome only, deliberately. Firefox's MV3 background is an event page rather
 // than a service worker and is exposed as no target puppeteer can attach to, so
@@ -64,7 +67,13 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { Browser, detectBrowserPlatform, install, resolveBuildId } from "@puppeteer/browsers";
+import {
+  Browser,
+  ChromeReleaseChannel,
+  detectBrowserPlatform,
+  install,
+  resolveBuildId,
+} from "@puppeteer/browsers";
 import puppeteer, {
   TargetType,
   type Browser as PuppeteerBrowser,
@@ -508,7 +517,8 @@ async function stageExtension(port: number): Promise<Manifest> {
   return manifest;
 }
 
-/** The Chrome to run: the manifest's floor, or whatever JIFFY_SMOKE_CHROME names. */
+/** The Chrome to run: the manifest's floor, unless JIFFY_SMOKE_CHANNEL names a
+ *  release channel or JIFFY_SMOKE_CHROME a local binary. */
 async function resolveChrome(
   manifest: Manifest,
 ): Promise<{ executablePath: string; described: string }> {
@@ -519,11 +529,24 @@ async function resolveChrome(
       described: `${override} (JIFFY_SMOKE_CHROME)`,
     };
 
-  const milestone = manifest.minimum_chrome_version ?? "";
-  expect(milestone, "minimum_chrome_version is a milestone number").toMatch(/^\d+$/);
+  const channel = process.env["JIFFY_SMOKE_CHANNEL"];
+  let wanted: string;
+  let source: string;
+  if (channel) {
+    // Checked here because resolveBuildId passes a name it doesn't know through
+    // as if it were a build, which then fails as a download that isn't there.
+    const channels: string[] = Object.values(ChromeReleaseChannel);
+    expect(channels, "JIFFY_SMOKE_CHANNEL is a Chrome release channel").toContain(channel);
+    wanted = channel;
+    source = `JIFFY_SMOKE_CHANNEL ${channel}`;
+  } else {
+    wanted = manifest.minimum_chrome_version ?? "";
+    expect(wanted, "minimum_chrome_version is a milestone number").toMatch(/^\d+$/);
+    source = `minimum_chrome_version ${wanted}`;
+  }
   const platform = detectBrowserPlatform();
   if (!platform) throw new Error("Chrome for Testing has no build for this platform");
-  const buildId = await resolveBuildId(Browser.CHROME, platform, milestone);
+  const buildId = await resolveBuildId(Browser.CHROME, platform, wanted);
   const installed = await install({
     browser: Browser.CHROME,
     platform,
@@ -532,7 +555,7 @@ async function resolveChrome(
   });
   return {
     executablePath: installed.executablePath,
-    described: `Chrome for Testing ${buildId} (minimum_chrome_version ${milestone})`,
+    described: `Chrome for Testing ${buildId} (${source})`,
   };
 }
 
