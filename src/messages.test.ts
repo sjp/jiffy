@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 
-import { afterAll, test } from "vitest";
+import { afterAll, test, vi } from "vitest";
 
 import {
   base64ToBytes,
@@ -371,12 +371,99 @@ const hang = () =>
   );
 test("a hung request times out with a typed error", async () => {
   hang();
-  assert.match(
-    errorOf(await run("http://example.com/slow.gif", { timeoutMs: 10 })),
-    /timed out/,
+  assert.equal(
+    errorOf(await run("http://example.com/slow.gif", { stallMs: 10 })),
+    "Fetch timed out: no data for 0.01 seconds",
     "hung request times out",
   );
 });
+
+/** A response whose body arrives when the test says so, and fails on abort as a real one does. */
+const dripped = () => {
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  let respond!: () => void;
+  stub(
+    (_url, init) =>
+      new Promise((resolve, reject) => {
+        const stream = new ReadableStream<Uint8Array>({ start: (c) => void (body = c) });
+        init?.signal?.addEventListener("abort", () => {
+          const err = new DOMException("aborted", "AbortError");
+          reject(err);
+          body.error(err);
+        });
+        respond = () => resolve(new Response(stream, { headers: { "content-type": "image/gif" } }));
+      }),
+  );
+  return {
+    respond: () => respond(),
+    send: (...bytes: number[]) => body.enqueue(new Uint8Array(bytes)),
+    end: () => body.close(),
+  };
+};
+
+/** Run `body` on fake timers, and check that the transfer left none behind. */
+const onFakeTimers = async (body: () => Promise<void>) => {
+  vi.useFakeTimers();
+  try {
+    await body();
+    assert.equal(vi.getTimerCount(), 0, "no timer outlives the transfer");
+  } finally {
+    vi.useRealTimers();
+  }
+};
+
+test("a slow download runs for as long as data keeps coming", () =>
+  onFakeTimers(async () => {
+    const server = dripped();
+    const transfer = run("http://example.com/slow.gif");
+    await vi.advanceTimersByTimeAsync(50_000); // slow to answer...
+    server.respond();
+    for (let i = 0; i < 10; i++) {
+      await vi.advanceTimersByTimeAsync(50_000); // ...and slow to send
+      server.send(i);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    server.end();
+    const events = await transfer;
+    assert.deepEqual(payload(events), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(
+      events.map((e) => e.type),
+      ["FETCH_CHUNK", "FETCH_DONE"],
+      "still one message for a small image",
+    );
+  }));
+
+test("a download that stops partway is given up on a minute after its last byte", () =>
+  onFakeTimers(async () => {
+    const server = dripped();
+    const events: FetchGifEvent[] = [];
+    const transfer = streamFetchGif("http://example.com/slow.gif", (e) => events.push(e), {
+      page: { url: "https://page.example/" },
+    });
+    server.respond();
+    await vi.advanceTimersByTimeAsync(40_000);
+    server.send(1);
+    await vi.advanceTimersByTimeAsync(59_999);
+    assert.deepEqual(events, [], "not yet");
+    await vi.advanceTimersByTimeAsync(1);
+    await transfer;
+    assert.deepEqual(events, [
+      { type: "FETCH_ERROR", error: "Fetch timed out: no data for 60 seconds" },
+    ]);
+  }));
+
+test("hanging up partway leaves no timer and posts nothing more", () =>
+  onFakeTimers(async () => {
+    const server = dripped();
+    const hangup = new AbortController();
+    const transfer = run("http://example.com/slow.gif", { signal: hangup.signal });
+    server.respond();
+    await vi.advanceTimersByTimeAsync(0);
+    server.send(1);
+    await vi.advanceTimersByTimeAsync(0);
+    hangup.abort();
+    assert.deepEqual(await transfer, []);
+  }));
 
 // The port is gone, so there is nobody left to send a FETCH_ERROR to.
 test("the caller hanging up aborts the fetch, silently", async () => {

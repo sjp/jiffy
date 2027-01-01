@@ -166,10 +166,17 @@ export function isExitPickRequest(message: unknown): message is ExitPickRequest 
 // src the user clicks), so bound the request: restrict the scheme, refuse a
 // reach into the user's private network, refuse a body the server itself says
 // isn't an image, cap the size (all four shared with the content-script tier in
-// ./fetchLimits), and time it out so a hung request can't hold the port open
-// forever.
-const FETCH_TIMEOUT_MS = 120_000; // 2 min — large images on slow links; the
-// loading banner's cancel button covers impatience.
+// ./fetchLimits), and give up on it once it stalls, so a hung request can't hold
+// the port open forever.
+
+/**
+ * How long to wait for more data, the first byte included, before giving up. It
+ * limits the silence and not the whole download, which may take as long as it
+ * needs while bytes keep coming. Generous, because some servers only make the
+ * image once it's asked for; the loading banner's cancel button covers
+ * impatience.
+ */
+const STALL_TIMEOUT_MS = 60_000;
 
 /**
  * Raw bytes per `FETCH_CHUNK`, comfortably inside every reported per-message
@@ -212,7 +219,7 @@ export interface StreamFetchGifOptions {
   /** Aborts the transfer — wired to the port disconnecting. */
   signal?: AbortSignal;
   maxBytes?: number;
-  timeoutMs?: number;
+  stallMs?: number;
   chunkBytes?: number;
 }
 
@@ -220,7 +227,7 @@ export interface StreamFetchGifOptions {
  * Perform the actual cross-origin fetch (runs in the background context) and
  * push it to `post` as base64 chunks followed by one terminal message. Never
  * throws and never rejects — disallowed schemes, private hosts, non-image
- * Content-Types, oversized bodies, timeouts, network failures and non-OK
+ * Content-Types, oversized bodies, stalls, network failures and non-OK
  * statuses all become a `FETCH_ERROR`. The options are injectable for tests.
  */
 export async function streamFetchGif(
@@ -230,16 +237,20 @@ export async function streamFetchGif(
     page,
     signal,
     maxBytes = MAX_BYTES,
-    timeoutMs = FETCH_TIMEOUT_MS,
+    stallMs = STALL_TIMEOUT_MS,
     chunkBytes = CHUNK_BYTES,
   }: StreamFetchGifOptions = {},
 ): Promise<void> {
   const controller = new AbortController();
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const awaitData = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      controller.abort();
+    }, stallMs);
+  };
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
@@ -247,6 +258,7 @@ export async function streamFetchGif(
       throw new Error("Refusing to fetch a non-http(s)/data URL");
     }
     assertReachableFromPage(new URL(url), page);
+    awaitData();
     // `force-cache` reuses whatever the browser already downloaded for the page
     // instead of paying for the bytes a second time.
     const response = await fetch(url, { cache: "force-cache", signal: controller.signal });
@@ -254,6 +266,7 @@ export async function streamFetchGif(
     if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
     assertImageContentType(response);
     assertDeclaredSize(response, maxBytes);
+    awaitData();
 
     // Coalesce the reader's chunks (typically tens of KB) up to `chunkBytes`, so
     // a few-MB image is a handful of messages rather than hundreds.
@@ -269,6 +282,8 @@ export async function streamFetchGif(
       pending.push(chunk);
       pendingBytes += chunk.byteLength;
       if (pendingBytes >= chunkBytes) flush();
+      // After the flush, so the time spent encoding and posting doesn't count.
+      awaitData();
     }
     flush();
     post({ type: "FETCH_DONE" });
@@ -276,7 +291,12 @@ export async function streamFetchGif(
     if (err instanceof DOMException && err.name === "AbortError") {
       // The content side hanging up is the common case: it has stopped
       // listening, so there is nobody to tell.
-      if (timedOut) post({ type: "FETCH_ERROR", error: `Fetch timed out after ${timeoutMs}ms` });
+      if (stalled) {
+        post({
+          type: "FETCH_ERROR",
+          error: `Fetch timed out: no data for ${stallMs / 1000} seconds`,
+        });
+      }
       return;
     }
     post({ type: "FETCH_ERROR", error: err instanceof Error ? err.message : String(err) });
