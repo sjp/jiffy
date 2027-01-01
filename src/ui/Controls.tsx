@@ -395,9 +395,13 @@ export function Controls({
       onKeyDown={(event) => {
         // While the settings menu is open it owns keyboard input: Escape closes
         // it (and returns focus to the cog); other keys are left for the menu
-        // rather than driving playback.
+        // rather than driving playback. Shift+Tab out of the menu goes to the cog
+        // as well, as the control before it, but onFocusOut can't close it then:
+        // a press on the cog moves the focus there too, and its click would open
+        // the menu again.
         if (menuOpen) {
-          if (event.key === "Escape") {
+          const inMenu = event.target instanceof Node && menuRef.current?.contains(event.target);
+          if (event.key === "Escape" || (event.key === "Tab" && event.shiftKey && inMenu)) {
             closeMenu();
             event.preventDefault();
           }

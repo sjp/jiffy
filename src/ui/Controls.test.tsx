@@ -365,6 +365,15 @@ describe("the controls bar drives the engine", () => {
     assert.equal(container.querySelector('[role="menu"]'), null, "popover removed after Escape");
   });
 
+  test("Shift+Tab out of the menu closes it, back to the cog", async () => {
+    await act(() => cog.click());
+    const forward = await press("Tab", {}, document.activeElement!);
+    assert.equal(forward.defaultPrevented, false, "Tab is left to the browser");
+    await press("Tab", { shiftKey: true }, document.activeElement!);
+    assert.equal(container.querySelector('[role="menu"]'), null, "Shift+Tab closes the menu");
+    assert.equal(document.activeElement, cog, "…and goes to the control before it");
+  });
+
   test("the menu offers the shortcuts help", async () => {
     await act(() => cog.click());
     assert.equal(rowLabelled("Copy frame"), undefined, "no export rows without an exporter");

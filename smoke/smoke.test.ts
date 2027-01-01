@@ -1688,6 +1688,13 @@ describe("the settings menu", () => {
       expect(await menu()).toBe(null);
       expect(await focused()).toBe("Close");
     });
+    test("on Shift+Tab, which goes back to the cog", async () => {
+      await page.keyboard.down("Shift");
+      await press("Tab");
+      await page.keyboard.up("Shift");
+      expect(await menu()).toBe(null);
+      expect(await focused()).toBe("Settings");
+    });
     test("on Escape, which goes back to the cog", async () => {
       await press("Escape");
       expect(await menu()).toBe(null);
