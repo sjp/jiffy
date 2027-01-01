@@ -119,13 +119,16 @@ export function originUnderTransform(
 }
 
 /**
- * Next element up, stepping out of a shadow tree to its host: an image inside a
- * web component still inherits transforms from the elements around the host.
+ * Next element up as the page is laid out: out of a shadow tree to its host, and
+ * from an element in a slot to that slot. An image inside a web component still
+ * inherits transforms from the elements around the host, and one slotted into a
+ * component from the elements around the slot.
  *
  * Exported because ./trackBox walks the same chain for the same reason — what
  * the image is laid out inside, wherever the page put it.
  */
 export function parentElementOrHost(node: Element): Element | null {
+  if (node.assignedSlot) return node.assignedSlot;
   if (node.parentElement) return node.parentElement;
   const parent = node.parentNode as (ShadowRoot & { host?: Element }) | null;
   return parent?.host ?? null;
@@ -136,8 +139,12 @@ export function parentElementOrHost(node: Element): Element | null {
  * one matrix (outermost applied last). `null` means the chain contains something
  * a 2D matrix can't express: a 3D transform, or an ancestor `perspective`, which
  * warps a descendant's rendering without appearing in its own `transform`.
+ *
+ * `top` is the top-layer element `el` is in, if any. The walk ends there, because
+ * the browser draws the top layer straight onto the viewport: whatever transforms
+ * the elements around a modal dialog leaves the dialog itself alone.
  */
-export function accumulatedTransform(el: Element): Linear2D | null {
+export function accumulatedTransform(el: Element, top: Element | null = null): Linear2D | null {
   let matrix = IDENTITY;
   let node: Element | null = el;
   while (node) {
@@ -147,6 +154,7 @@ export function accumulatedTransform(el: Element): Linear2D | null {
     const local = parseLinear(style.transform);
     if (!local) return null;
     if (!isIdentity(local)) matrix = multiply(local, matrix);
+    if (node === top) break;
     node = parentElementOrHost(node);
   }
   return matrix;
@@ -212,10 +220,12 @@ export interface OverlayBox {
  *
  * Untransformed images take the plain bounding-rect path, which is both cheaper
  * and exact — no size is inferred, and no rounding is introduced.
+ *
+ * `top` is as for `accumulatedTransform`.
  */
-export function overlayBox(el: HTMLElement): OverlayBox {
+export function overlayBox(el: HTMLElement, top: Element | null = null): OverlayBox {
   const rect = el.getBoundingClientRect();
-  const matrix = accumulatedTransform(el);
+  const matrix = accumulatedTransform(el, top);
   if (!matrix || isIdentity(matrix)) {
     return {
       left: rect.left + window.scrollX,
@@ -233,5 +243,60 @@ export function overlayBox(el: HTMLElement): OverlayBox {
     width,
     height,
     transform: toCssMatrix(matrix),
+  };
+}
+
+/** `m` undone, or null for one that flattens everything (`scale(0)`). */
+export function invert(m: Linear2D): Linear2D | null {
+  const det = m.a * m.d - m.b * m.c;
+  if (Math.abs(det) < EPSILON) return null;
+  return { a: m.d / det, b: -m.b / det, c: -m.c / det, d: m.a / det };
+}
+
+/** A matrix's effect on a point, or on the distance between two. */
+function apply(m: Linear2D, x: number, y: number): { x: number; y: number } {
+  return { x: m.a * x + m.c * y, y: m.b * x + m.d * y };
+}
+
+/**
+ * `clientLeft`/`clientTop`: a border's width, plus that of a scrollbar on the same
+ * side, which a right-to-left scroller has on its left. Those are whole pixels,
+ * so without a scrollbar the exact border width is used instead.
+ */
+function paddingEdge(client: number, border: string): number {
+  return Math.abs(client - px(border)) < 1 ? px(border) : client;
+}
+
+/**
+ * `box` in the coordinates of an absolutely positioned child of `container`, the
+ * top-layer element it is in, so the child ends up where `box` says.
+ *
+ * Such a child is measured from the container's padding box, moves as the
+ * container scrolls, and is drawn with the container's own transform. So the
+ * scroll offset is added, and the transform taken back out, or it would be
+ * applied twice. Null if it can't be taken out: it is 3D, or flattens everything.
+ */
+export function boxWithin(box: OverlayBox, container: HTMLElement): OverlayBox | null {
+  const outer = accumulatedTransform(container, container);
+  const undo = outer && invert(outer);
+  const own = parseLinear(box.transform);
+  if (!undo || !own) return null;
+  const rect = container.getBoundingClientRect();
+  const style = getComputedStyle(container);
+  const size = isIdentity(outer) ? rect : untransformedSize(container);
+  const corner = originUnderTransform(outer, size.width, size.height, rect);
+  const offset = apply(
+    undo,
+    box.left - window.scrollX - corner.x,
+    box.top - window.scrollY - corner.y,
+  );
+  const transform = multiply(undo, own);
+  return {
+    left:
+      offset.x - paddingEdge(container.clientLeft, style.borderLeftWidth) + container.scrollLeft,
+    top: offset.y - paddingEdge(container.clientTop, style.borderTopWidth) + container.scrollTop,
+    width: box.width,
+    height: box.height,
+    transform: isIdentity(transform) ? "none" : toCssMatrix(transform),
   };
 }

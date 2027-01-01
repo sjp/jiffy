@@ -13,7 +13,9 @@ import { describe, test } from "vitest";
 
 import {
   accumulatedTransform,
+  boxWithin,
   IDENTITY,
+  invert,
   isIdentity,
   multiply,
   originUnderTransform,
@@ -267,5 +269,76 @@ describe("the overlay box follows the image and its transforms", () => {
       { left: 240, top: 107, width: 50, height: 100, transform: "none" },
       "3D: fall back to covering the bounding box",
     );
+  });
+});
+
+test("a matrix is undone by its inverse, if it has one", () => {
+  const skewed = { a: 2, b: 1, c: -0.5, d: 3 };
+  assert.ok(isIdentity(multiply(skewed, invert(skewed)!)));
+  assert.equal(invert({ a: 0, b: 0, c: 0, d: 0 }), null, "scale(0) can't be undone");
+});
+
+// What is in the top layer is drawn straight onto the viewport.
+test("transforms around the top-layer element don't count", () => {
+  const around = document.createElement("div");
+  const dialog = document.createElement("dialog");
+  const picture = document.createElement("img");
+  around.appendChild(dialog).appendChild(picture);
+  setStyle(around, { transform: "matrix(3, 0, 0, 3, 0, 0)" });
+  setStyle(dialog, { transform: "matrix(0, 1, -1, 0, 0, 0)" });
+  setStyle(picture, { transform: "matrix(2, 0, 0, 2, 0, 0)" });
+  assert.deepEqual(accumulatedTransform(picture, dialog), { a: 0, b: 2, c: -2, d: 0 });
+  assert.deepEqual(accumulatedTransform(picture), { a: 0, b: 6, c: -6, d: 0 });
+});
+
+describe("a box in a dialog's own coordinates", () => {
+  const dialog = document.createElement("dialog");
+  const scrolledTo = (left: number, top: number, clientLeft = 3): void => {
+    Object.assign(dialog, { scrollLeft: left, scrollTop: top });
+    Object.defineProperty(dialog, "clientLeft", { value: clientLeft, configurable: true });
+    Object.defineProperty(dialog, "clientTop", { value: 5, configurable: true });
+  };
+  const borders = { borderLeftWidth: "3px", borderTopWidth: "5px" };
+  // 60,40 from the dialog's corner, on a page scrolled by 40,7.
+  const box = { left: 260, top: 147, width: 30, height: 20, transform: "none" };
+
+  test("is measured from the padding box, scroll included", () => {
+    setRect(dialog, { left: 160, top: 100, width: 300, height: 200 });
+    setStyle(dialog, borders);
+    scrolledTo(0, 90);
+    assert.deepEqual(boxWithin(box, dialog), { ...box, left: 57, top: 125 });
+  });
+
+  test("counts a scrollbar on the left", () => {
+    scrolledTo(0, 0, 18);
+    assert.equal(boxWithin(box, dialog)?.left, 42);
+  });
+
+  test("takes the dialog's own transform back out", () => {
+    // A 150x100 dialog at scale(2); the image in it is twice its size as well.
+    setStyle(dialog, {
+      ...borders,
+      transform: "matrix(2, 0, 0, 2, 0, 0)",
+      width: "150px",
+      height: "100px",
+      boxSizing: "border-box",
+    });
+    scrolledTo(0, 90);
+    const scaled = { ...box, transform: "matrix(2, 0, 0, 2, 0, 0)" };
+    assert.deepEqual(boxWithin(scaled, dialog), {
+      ...box,
+      left: 30 - 3,
+      top: 20 - 5 + 90,
+    });
+  });
+
+  test("doesn't exist under a 3D or flattening transform", () => {
+    for (const transform of [
+      "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)",
+      "matrix(0, 0, 0, 0, 0, 0)",
+    ]) {
+      setStyle(dialog, { ...borders, transform, width: "150px", height: "100px" });
+      assert.equal(boxWithin(box, dialog), null, transform);
+    }
   });
 });
