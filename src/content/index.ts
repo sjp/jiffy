@@ -163,29 +163,30 @@ let hovered = false;
 let hoverFrame = 0;
 
 /**
- * An image this frame has already enhanced, if the point falls inside its box.
+ * The image a pick at this viewport point means: the topmost one there, whether or
+ * not Jiffy is already playing it.
  *
- * The hit test can't find these: the overlay hides the <img> with `visibility:
- * hidden` and its own host takes no pointer events, and hit testing skips both.
- * The click target is then whatever sits under the image — often a link wrapping
- * it — so without this a click meant to toggle the player off would end pick
- * mode, leave the player up and let the link navigate. The overlay covers the
- * image's bounding box, so that box is the area a click on the player lands in.
- */
-function enhancedImageAt(x: number, y: number): HTMLImageElement | null {
-  for (const img of player?.instances.keys() ?? []) {
-    const r = img.getBoundingClientRect();
-    if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return img;
-  }
-  return null;
-}
-
-/**
- * The image a pick at this viewport point means: an enhanced image under the
- * point first, since the hit test is blind to those, then the hit test itself.
+ * The hit test can't find one that is playing: the overlay hides the <img> with
+ * `visibility: hidden` and its own host takes no pointer events, and hit testing
+ * skips both. The click target is then whatever sits under the image — often a link
+ * wrapping it — so a click meant to toggle the player off would end pick mode, leave
+ * the player up and let the link navigate. Going by the image's box alone would
+ * find it, but also where something else is on top, such as a dialog with another
+ * image in it. So the hosts take pointer events for as long as the test takes, and
+ * it finds them wherever the players can really be seen.
  */
 function imageAtPoint(x: number, y: number): HTMLImageElement | null {
-  return enhancedImageAt(x, y) ?? findImageAtPoint(x, y);
+  const covers = new Map<Element, HTMLImageElement>();
+  for (const [img, { overlay }] of player?.instances ?? []) covers.set(overlay.host, img);
+  const setPointerEvents = (value: string): void => {
+    for (const host of covers.keys()) (host as HTMLElement).style.pointerEvents = value;
+  };
+  setPointerEvents("auto");
+  try {
+    return findImageAtPoint(x, y, document, covers);
+  } finally {
+    setPointerEvents("none");
+  }
 }
 
 /**

@@ -211,6 +211,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - A frame saved from an image with a name in another script, or with accents,
   keeps that name: `猫.gif` is saved as `猫-f001.png`, not `frame-f001.png`, and
   `café.gif` as `café-f001.png`, not `caf-f001.png`.
+- Picking an image in a dialog that lies over an image Jiffy is already playing
+  plays the one in the dialog. It used to turn off the one behind.
 
 ### Security
 

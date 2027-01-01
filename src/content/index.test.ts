@@ -64,12 +64,15 @@ let lastStatus: StatusFn | undefined;
 let toreDownAll = 0;
 let imports = 0;
 
+/** As much of an Instance as the loader looks at: what covers the image. */
+const instance = () => ({ overlay: { host: document.createElement("div") } });
+
 const stubPlayer = {
   instances,
   processImage: async (img: HTMLImageElement, onStatus?: StatusFn) => {
     picked = img;
     lastStatus = onStatus;
-    instances.set(img, {});
+    instances.set(img, instance());
   },
   teardown: (img: HTMLImageElement) => {
     tornDown = img;
@@ -232,7 +235,7 @@ test("pick mode accepts any img, whatever its url", async () => {
 test("clicking an already-enhanced image toggles it back off", async () => {
   reset();
   const enhanced = imgWith("http://cdn.example/media/toggle");
-  instances.set(enhanced, {});
+  instances.set(enhanced, instance());
   pickClick(enhanced);
   await flush();
   assert.equal(tornDown, enhanced, "clicking an enhanced image tears it down");
@@ -497,15 +500,24 @@ test("the press is taken too, not just the click", async () => {
 
 // The overlay hides the <img> with `visibility: hidden` and its host takes no
 // pointer events, and a real hit test skips both — so a click on a player lands
-// on whatever is under the image, often the link wrapping it. Live players are
-// matched by their box instead, or that click would leave the player up and let
-// the link navigate.
+// on whatever is under the image, often the link wrapping it. The host takes them
+// while Jiffy looks, or that click would leave the player up and let the link
+// navigate.
 test("an enhanced image toggles off though the hit test can't see it", async () => {
   const stackAt = new Map<string, Element[]>();
   const doc = document as unknown as {
     elementsFromPoint?: (x: number, y: number) => Element[];
   };
-  doc.elementsFromPoint = (x, y) => stackAt.get(`${x},${y}`) ?? [];
+  const playing = imgWith("http://x/playing.gif");
+  const covering = instance();
+  const { host } = covering.overlay;
+  host.style.pointerEvents = "none";
+  // What a real hit test returns: never the hidden <img>, and the player's host
+  // only while it takes pointer events.
+  doc.elementsFromPoint = (x, y) =>
+    (stackAt.get(`${x},${y}`) ?? []).filter(
+      (el) => el !== host || host.style.pointerEvents === "auto",
+    );
   const move = (x: number, y: number) =>
     document.dispatchEvent(
       new window.MouseEvent("pointermove", { bubbles: true, clientX: x, clientY: y }),
@@ -515,14 +527,17 @@ test("an enhanced image toggles off though the hit test can't see it", async () 
   stubPlayerLoader();
   const link = document.createElement("a");
   link.href = "http://x/elsewhere";
-  const playing = imgWith("http://x/playing.gif");
   playing.getBoundingClientRect = () =>
     ({ top: 20, left: 30, right: 230, bottom: 120, width: 200, height: 100 }) as DOMRect;
   link.appendChild(playing);
   document.body.appendChild(link);
-  instances.set(playing, {});
-  // What a real hit test returns over a hidden image: the link, not the <img>.
-  stackAt.set("100,70", [link, document.body]);
+  instances.set(playing, covering);
+  stackAt.set("100,70", [host, link, document.body]);
+  // Another image on top of the player, as in a dialog opened over it.
+  const above = imgWith("http://x/above.gif");
+  above.getBoundingClientRect = () => ({ width: 50, height: 50, top: 20, left: 30 }) as DOMRect;
+  document.body.appendChild(above);
+  stackAt.set("40,30", [above, host, link, document.body]);
 
   enterPickMode();
   await flush(); // the warm-up hands over the player
@@ -557,8 +572,21 @@ test("an enhanced image toggles off though the hit test can't see it", async () 
   assert.equal(click.defaultPrevented, true, "the wrapping link doesn't navigate");
   assert.equal(isPicking(), false, "the pick exits pick mode");
 
+  assert.equal(host.style.pointerEvents, "none", "the player is left as it was");
+
+  // Where something else is on top of the player, that is what was clicked.
+  instances.set(playing, covering);
+  tornDown = null;
+  enterPickMode();
+  above.dispatchEvent(
+    new window.MouseEvent("click", { bubbles: true, cancelable: true, clientX: 40, clientY: 30 }),
+  );
+  await flush();
+  assert.equal(picked, above, "the image on top is picked");
+  assert.equal(tornDown, null, "the player behind it stays up");
+  instances.delete(above);
+
   // Outside the player's box the click is the page's again.
-  instances.set(playing, {});
   tornDown = null;
   enterPickMode();
   const miss = new window.MouseEvent("click", {

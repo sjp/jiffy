@@ -2172,6 +2172,47 @@ describe("an image in the top layer", () => {
     expect(await topPage.$$eval("#slow > div", (els) => els.length)).toBe(0);
   });
 
+  // The player behind is hidden by the dialog, so it isn't what was clicked.
+  test("is picked rather than an image playing behind the dialog", async () => {
+    await pick(worker, topPage, topUrl, "#full img");
+    await topPage.evaluate(() => {
+      const behind = document.querySelector("#full img")!.getBoundingClientRect();
+      const dialog = document.querySelector<HTMLDialogElement>("#modal")!;
+      Object.assign(dialog.style, { margin: "0", left: `${behind.x}px`, top: `${behind.y}px` });
+      dialog.showModal();
+    });
+    await settled();
+    await pick(worker, topPage, topUrl, "#modal img");
+    expect(await visibility(topPage, "#full img"), "the one behind plays on").toBe("hidden");
+    expect(await jiffyHosts(topPage)).toEqual({ overlays: 2, controls: 2 });
+
+    const pickAgain = async (selector: string): Promise<void> => {
+      await armPick(worker, topUrl);
+      const { x, y } = await topPage.evaluate((sel) => {
+        const r = document.querySelector(sel)!.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      }, selector);
+      await topPage.mouse.click(x, y);
+    };
+    await pickAgain("#modal img");
+    expect(await waitRestored(topPage, "#modal img"), "picked again, it is turned off").toBe(true);
+    expect(await visibility(topPage, "#full img")).toBe("hidden");
+
+    await topPage.evaluate(() => document.querySelector<HTMLDialogElement>("#modal")!.close());
+    await pickAgain("#full img");
+    expect(await waitRestored(topPage, "#full img"), "and so is the one behind").toBe(true);
+    expect(await jiffyHosts(topPage)).toEqual({ overlays: 0, controls: 0 });
+  });
+  test("is turned off by picking it while it is fullscreen itself", async () => {
+    await pick(worker, topPage, topUrl, "#full img");
+    await fullscreen("#full img");
+    await settled();
+    await armPick(worker, topUrl);
+    await topPage.mouse.click(500, 525);
+    expect(await waitRestored(topPage, "#full img")).toBe(true);
+    await exitFullscreen();
+  });
+
   // Closing a dialog or popover is the browser's own doing, so keeping the key
   // from the page isn't enough, and a key held down is pressed again and again.
   test.for(["#modal", "#pop"])("Escape cancels a pick without closing %s", async (id) => {

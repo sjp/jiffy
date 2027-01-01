@@ -24,6 +24,8 @@ import type { OverlayBox } from "./transformBox";
 
 export interface Overlay {
   canvas: HTMLCanvasElement;
+  /** The element in the page that holds the canvas, and covers the image. */
+  host: HTMLElement;
   /** Tear down listeners and remove the canvas. */
   destroy(): void;
 }
@@ -312,6 +314,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
 
   return {
     canvas,
+    host: mounted.host,
     destroy() {
       destroyed = true; // an in-flight frame must not paint onto a dead canvas
       // Restore the inline visibility we hid the img with on mount — value and

@@ -11,8 +11,9 @@
 // a closed one is nothing we can see into) before moving on down the stack.
 //
 // An image Jiffy has already enhanced is invisible to this: the overlay hides it
-// with `visibility: hidden` and hit testing skips hidden elements. The loader
-// (./index) checks its own live players by geometry before calling in here.
+// with `visibility: hidden` and hit testing skips hidden elements. What can be
+// found in its place is the overlay's host, which is exactly where the player
+// shows; `covers` says which image each of those stands for.
 //
 // The stack-walking is a pure function over an element list: jsdom implements
 // neither `elementsFromPoint` nor layout, so tests hand it a stack directly.
@@ -21,6 +22,9 @@
 export interface PointHitTester {
   elementsFromPoint?(x: number, y: number): Element[];
 }
+
+/** The images under Jiffy's players, by the element that covers each. */
+export type Covers = ReadonlyMap<Element, HTMLImageElement>;
 
 /** Tag check rather than `instanceof`: an <img> from another realm is still an <img>. */
 const isImage = (el: Element): el is HTMLImageElement => el.tagName === "IMG";
@@ -36,8 +40,9 @@ function isVisible(el: Element): boolean {
 }
 
 /**
- * First visible <img> in a hit-test stack (topmost first), descending into the
- * open shadow root of any host along the way.
+ * First visible <img> in a hit-test stack (topmost first), or the image of a
+ * player that is above it, descending into the open shadow root of any host along
+ * the way.
  *
  * `seen` guards the descent: a shadow root's own hit stack includes the host and
  * its ancestors, so without it a host would keep re-entering itself.
@@ -46,11 +51,14 @@ export function findImageInStack(
   stack: readonly Element[],
   x: number,
   y: number,
+  covers: Covers = new Map(),
   seen: Set<Element> = new Set(),
 ): HTMLImageElement | null {
   for (const el of stack) {
     if (seen.has(el)) continue;
     seen.add(el);
+    const covered = covers.get(el);
+    if (covered) return covered;
     if (isImage(el)) {
       if (isVisible(el)) return el;
       continue;
@@ -59,7 +67,7 @@ export function findImageInStack(
     // older engines, so a missing one simply means "can't look inside this host".
     const inner = (el.shadowRoot as PointHitTester | null)?.elementsFromPoint?.(x, y);
     if (!inner) continue;
-    const found = findImageInStack(inner, x, y, seen);
+    const found = findImageInStack(inner, x, y, covers, seen);
     if (found) return found;
   }
   return null;
@@ -73,7 +81,8 @@ export function findImageAtPoint(
   x: number,
   y: number,
   root: PointHitTester = document,
+  covers?: Covers,
 ): HTMLImageElement | null {
   const stack = root.elementsFromPoint?.(x, y);
-  return stack ? findImageInStack(stack, x, y) : null;
+  return stack ? findImageInStack(stack, x, y, covers) : null;
 }

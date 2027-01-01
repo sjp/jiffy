@@ -94,6 +94,17 @@ test("shadow hosts are re-tested against their own root", () => {
   host.remove();
 });
 
+// An image that is playing is hidden, and so never in the stack itself.
+test("a player in the stack stands for its image", () => {
+  const player = div();
+  const playing = img("http://x/playing.gif");
+  const other = img("http://x/other.gif");
+  const covers = new Map([[player, playing]]);
+  assert.equal(findImageInStack([player, other], 10, 10, covers), playing, "it is on top");
+  assert.equal(findImageInStack([other, player], 10, 10, covers), other, "another image is");
+  assert.equal(findImageInStack([div(), player], 10, 10, covers), playing, "only a link is");
+});
+
 test("findImageAtPoint drives the document", () => {
   const overlay = div();
   const beneath = img("http://x/point.gif");
