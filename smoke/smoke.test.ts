@@ -224,6 +224,59 @@ const SWAP_HTML = `<!doctype html>
 </html>
 `;
 
+/**
+ * Images in the browser's top layer, which paints above everything on the page
+ * itself. What can put a player in the wrong place, or out of reach, is all here:
+ * a page scrolled away from the origin, a transform around the dialogs that
+ * doesn't apply to them, borders, padding, scrolling and transforms of their own,
+ * a dialog smaller than the control bar, a dialog inside a component that the
+ * image is slotted into, page rules for what is in a dialog and for every
+ * backdrop, and a lightbox that closes on any click in it.
+ */
+const TOP_LAYER_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jiffy top-layer fixture</title>
+<style>
+  body { margin: 40px; height: 3000px; background: #808080; }
+  .around { transform: translate(30px, 20px) scale(1.1); }
+  img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
+  dialog, [popover] { background: #808080; }
+  dialog > * { margin: 10px; padding: 10px; }
+  dialog > img { margin: 0; padding: 0; }
+  ::backdrop { background: #808080; }
+  #scrolled { box-sizing: border-box; height: 400px; padding: 13px; border: 7px solid #606060; }
+  #turned { transform: rotate(180deg) scale(0.9); height: 400px; border: 7px solid #606060; }
+  #tipped { transform: perspective(900px) rotateY(20deg); }
+  #small img { width: 100px; height: 100px; }
+  #pane { height: 300px; overflow: auto; }
+  #pane, #pane img { margin: 0; padding: 0; }
+  .spacer { height: 500px; }
+</style>
+</head>
+<body>
+  <div class="around">
+    <dialog id="modal"><button id="before">before</button><img src="/cat.gif" alt="modal"></dialog>
+    <dialog id="scrolled"><div class="spacer"></div><img src="/cat.gif" alt="scrolled"><div class="spacer"></div></dialog>
+    <dialog id="turned"><div class="spacer"></div><img src="/cat.gif" alt="turned"><div class="spacer"></div></dialog>
+    <dialog id="tipped"><img src="/cat.gif" alt="tipped"></dialog>
+    <dialog id="small"><img src="/cat.gif" alt="small"></dialog>
+    <dialog id="paned"><div id="pane"><div style="height: 180px"></div><img src="/cat.gif" alt="paned"></div></dialog>
+    <div id="pop" popover><img src="/cat.gif" alt="popover"></div>
+    <div id="full"><img src="/cat.gif" alt="fullscreen"></div>
+    <x-dialog id="component"><img src="/cat.gif" alt="slotted"></x-dialog>
+    <dialog id="slow"><img src="/slow.gif?script" alt="slow"></dialog>
+  </div>
+  <script>
+    document.querySelector("#modal").addEventListener("click", (event) => event.currentTarget.close());
+    document.querySelector("#component").attachShadow({ mode: "open" }).innerHTML =
+      "<dialog><slot></slot></dialog>";
+  </script>
+</body>
+</html>
+`;
+
 /** A name that isn't private, for a page on the public web. Chrome is told to resolve it here. */
 const PUBLIC_HOST = "public.test";
 
@@ -281,6 +334,11 @@ async function startServer(): Promise<{ server: Server; port: number }> {
       // waiting for its new picture when Jiffy has the old one ready.
       const delay = url.search !== asker ? 0 : asker === "?img" ? SLOW_MS * 2 : SLOW_MS;
       setTimeout(send, delay);
+      return;
+    }
+    if (url.pathname === "/top-layer") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(TOP_LAYER_HTML);
       return;
     }
     if (url.pathname === "/swap") {
@@ -400,8 +458,8 @@ interface Sample {
 }
 
 /**
- * Colours at 25% and 75% across `selector`, a quarter of the way down it, read
- * off a real screenshot.
+ * Colours at 25% and 75% across `selector`, a quarter of the way down it unless
+ * `down` says otherwise, read off a real screenshot.
  *
  * The overlay's canvas lives in a CLOSED shadow root, so that page script can't
  * read back the decoded pixels (see src/content/host.ts). That is deliberate and
@@ -413,14 +471,19 @@ interface Sample {
  * `decodeIn` is the page that reads the screenshot back, for a page whose own
  * CSP refuses a data: image.
  */
-async function sampleImage(page: Page, selector: string, decodeIn: Page = page): Promise<Sample> {
+async function sampleImage(
+  page: Page,
+  selector: string,
+  decodeIn: Page = page,
+  down = 0.25,
+): Promise<Sample> {
   const rect = await page.evaluate((sel) => {
     const r = document.querySelector(sel)!.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
   }, selector);
   const shot = await page.screenshot({ encoding: "base64", type: "png" });
   return decodeIn.evaluate(
-    async (b64, box) => {
+    async (b64, box, fy) => {
       const img = new Image();
       img.src = `data:image/png;base64,${b64}`;
       await img.decode();
@@ -431,7 +494,7 @@ async function sampleImage(page: Page, selector: string, decodeIn: Page = page):
       ctx.drawImage(img, 0, 0);
       const at = (fx: number): [number, number, number] => {
         const x = Math.round(box.x + box.width * fx);
-        const y = Math.round(box.y + box.height * 0.25);
+        const y = Math.round(box.y + box.height * fy);
         const [r = 0, g = 0, b = 0] = ctx.getImageData(x, y, 1, 1).data;
         return [r, g, b];
       };
@@ -439,6 +502,7 @@ async function sampleImage(page: Page, selector: string, decodeIn: Page = page):
     },
     shot,
     rect,
+    down,
   );
 }
 
@@ -525,16 +589,20 @@ async function onNode<T>(page: Page, node: DomNode, fn: (el: HTMLElement) => T):
 }
 
 /**
- * How many overlays and control bars are on the page, read from their hosts on
- * <html>. The overlay's host is told apart by the stacking order it carries.
+ * How many overlays and control bars are on the page, read from their hosts
+ * wherever they are attached, the page's open shadow trees included. The
+ * overlay's host is told apart by the stacking order it carries.
  */
 async function jiffyHosts(page: Page): Promise<{ overlays: number; controls: number }> {
-  const overlays = await page.evaluate(
-    () =>
-      ([...document.documentElement.children] as HTMLElement[]).filter(
-        (el) => el.shadowRoot === null && el.style.zIndex === "2147483646",
-      ).length,
-  );
+  const overlays = await page.evaluate(() => {
+    const within = (tree: Document | ShadowRoot): HTMLElement[] =>
+      [...tree.querySelectorAll<HTMLElement>("*")].flatMap((el) =>
+        el.shadowRoot ? [el, ...within(el.shadowRoot)] : [el],
+      );
+    return within(document).filter(
+      (el) => el.shadowRoot === null && el.style.zIndex === "2147483646",
+    ).length;
+  });
   return { overlays, controls: (await barNodes(page)).length };
 }
 
@@ -1486,4 +1554,325 @@ describe("an image that changes while it loads", () => {
     await new Promise((resolve) => setTimeout(resolve, SLOW_MS));
     expect(await jiffyHosts(swapPage)).toEqual({ overlays: 0, controls: 0 });
   });
+});
+
+// A modal dialog, a popover and a fullscreen element paint above the whole page,
+// and a modal dialog makes the rest of it inert, so a player anywhere but inside
+// one would be unseen and out of reach. All of that is the browser's doing.
+describe("an image in the top layer", () => {
+  let topPage: Page;
+  let topUrl: string;
+  let seen: Seen;
+  beforeEach(async () => {
+    topUrl = `http://127.0.0.1:${port}/top-layer`;
+    topPage = await chrome!.newPage();
+    seen = watch(topPage);
+    await topPage.goto(topUrl, { waitUntil: "load" });
+    await topPage.evaluate((y) => window.scrollTo(0, y), SCROLL_Y);
+  });
+  afterEach(async () => {
+    expect(seen.pageErrors).toEqual([]);
+    await topPage.close();
+  });
+
+  const showModal = (selector: string): Promise<void> =>
+    topPage.evaluate(
+      (sel) => document.querySelector<HTMLDialogElement>(sel)!.showModal(),
+      selector,
+    );
+  /** Whether the element at `selector` is in the top layer. */
+  const isUp = (selector: string): Promise<boolean> =>
+    topPage.evaluate(
+      (sel) => document.querySelector(sel)!.matches(":modal, :popover-open, :fullscreen"),
+      selector,
+    );
+  /** Let coalesced updates, and the events that lead to them, run. */
+  const settled = (): Promise<void> =>
+    topPage.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let frames = 4;
+          const next = (): void => {
+            if (frames-- > 0) requestAnimationFrame(next);
+            else resolve();
+          };
+          next();
+        }),
+    );
+  const isInBar = (): Promise<boolean> =>
+    findControl(topPage, isBar).then((bar) =>
+      onNode(topPage, bar!, (el) => (el.getRootNode() as ShadowRoot).activeElement !== null),
+    );
+  const fullscreen = (selector: string): Promise<void> =>
+    topPage.evaluate((sel) => document.querySelector(sel)!.requestFullscreen(), selector);
+  const exitFullscreen = (): Promise<void> => topPage.evaluate(() => document.exitFullscreen());
+
+  /** Step to frame 1, with a real click, and close the player with another. */
+  async function useAndClose(selector: string, container: string): Promise<void> {
+    expect(await pressControl(topPage, "Next frame"), "no Next frame button").toBe(true);
+    expectFrame(await sampleImage(topPage, selector), 1, "after Next frame");
+    expect(await isUp(container), "using the bar leaves it open").toBe(true);
+    expect(await pressControl(topPage, "Close"), "no Close button").toBe(true);
+    expect(await waitRestored(topPage, selector)).toBe(true);
+    expect(await jiffyHosts(topPage)).toEqual({ overlays: 0, controls: 0 });
+    expect(await isUp(container), "closing the player leaves it open").toBe(true);
+  }
+
+  test.for([
+    { what: "a modal dialog", id: "#modal" },
+    { what: "a scrolled dialog with borders and padding", id: "#scrolled" },
+    { what: "a dialog smaller than the bar", id: "#small" },
+  ])("plays, steps and closes in $what", async ({ id }) => {
+    await showModal(id);
+    await pick(worker, topPage, topUrl, `${id} img`);
+    expectFrame(await sampleImage(topPage, `${id} img`), 0, "after the pick");
+    await useAndClose(`${id} img`, id);
+  });
+  test("plays, steps and closes in a popover", async () => {
+    await topPage.evaluate(() => document.querySelector<HTMLElement>("#pop")!.showPopover());
+    await pick(worker, topPage, topUrl, "#pop img");
+    expectFrame(await sampleImage(topPage, "#pop img"), 0, "after the pick");
+    await useAndClose("#pop img", "#pop");
+  });
+  test("plays, steps and closes in a fullscreen element", async () => {
+    await fullscreen("#full");
+    await pick(worker, topPage, topUrl, "#full img");
+    expectFrame(await sampleImage(topPage, "#full img"), 0, "after the pick");
+    await useAndClose("#full img", "#full");
+  });
+  test("plays, steps and closes in a component's dialog, with the image in its slot", async () => {
+    await topPage.evaluate(() =>
+      document.querySelector("#component")!.shadowRoot!.querySelector("dialog")!.showModal(),
+    );
+    await pick(worker, topPage, topUrl, "#component img");
+    expectFrame(await sampleImage(topPage, "#component img"), 0, "after the pick");
+    expect(await pressControl(topPage, "Next frame"), "no Next frame button").toBe(true);
+    expectFrame(await sampleImage(topPage, "#component img"), 1, "after Next frame");
+    expect(await pressControl(topPage, "Close"), "no Close button").toBe(true);
+    expect(await waitRestored(topPage, "#component img")).toBe(true);
+    expect(await jiffyHosts(topPage)).toEqual({ overlays: 0, controls: 0 });
+  });
+
+  // Turned half round, the halves of the picture swap sides. A canvas turned
+  // twice would have them the right way round again.
+  test("is turned once in a dialog that is turned and scrolled", async () => {
+    await showModal("#turned");
+    await pick(worker, topPage, topUrl, "#turned img");
+    expectFrame(await sampleImage(topPage, "#turned img"), 1, "frame 0, turned round");
+    await topPage.evaluate(() => document.querySelector("#turned")!.scrollBy(0, 60));
+    await settled();
+    expectFrame(await sampleImage(topPage, "#turned img"), 1, "after scrolling");
+  });
+  test("covers the image in a dialog tipped in 3D", async () => {
+    await showModal("#tipped");
+    await pick(worker, topPage, topUrl, "#tipped img");
+    expectFrame(await sampleImage(topPage, "#tipped img"), 0, "after the pick");
+    await useAndClose("#tipped img", "#tipped");
+  });
+
+  test("moves with the image as the dialog scrolls, and the page", async () => {
+    await showModal("#scrolled");
+    await pick(worker, topPage, topUrl, "#scrolled img");
+    await topPage.evaluate(() => {
+      document.querySelector("#scrolled")!.scrollBy(0, 70);
+      window.scrollBy(0, 90);
+    });
+    await settled();
+    expectFrame(await sampleImage(topPage, "#scrolled img"), 0, "after scrolling");
+    await useAndClose("#scrolled img", "#scrolled");
+  });
+  test.for(["#modal", "#scrolled", "#small", "#paned"])(
+    "adds nothing for %s to scroll",
+    async (id) => {
+      await showModal(id);
+      const extent = (): Promise<number[]> =>
+        topPage.evaluate((sel) => {
+          const el = document.querySelector(sel)!;
+          return [el.scrollWidth, el.scrollHeight, el.clientWidth, el.clientHeight];
+        }, id);
+      const before = await extent();
+      await armPick(worker, topUrl);
+      // By hand, as the whole image needn't be in view.
+      const point = await topPage.evaluate((sel) => {
+        const img = document.querySelector(`${sel} img`)!;
+        if (sel !== "#paned") img.scrollIntoView({ block: "center" });
+        const r = img.getBoundingClientRect();
+        return { x: r.x + 20, y: r.y + 20 };
+      }, id);
+      await topPage.mouse.click(point.x, point.y);
+      await expect
+        .poll(() => visibility(topPage, `${id} img`), { timeout: READY_MS })
+        .toBe("hidden");
+      await settled();
+      expect(await extent()).toEqual(before);
+    },
+  );
+
+  test("the keyboard reaches the bar, and Escape there leaves the dialog open", async () => {
+    await showModal("#modal");
+    await pick(worker, topPage, topUrl, "#modal img");
+    await topPage.focus("#before");
+    await topPage.keyboard.press("Tab");
+    expect(await isInBar(), "Tab goes on to the bar").toBe(true);
+    await focusBar(topPage);
+    await topPage.keyboard.press("?");
+    const hasHelp = () => barHas(topPage, (node) => attr(node, "role") === "dialog");
+    expect(await hasHelp()).toBe(true);
+    await topPage.keyboard.press("Escape");
+    expect(await hasHelp()).toBe(false);
+    expect(await isUp("#modal"), "Escape closed the help").toBe(true);
+    await pressControl(topPage, "Settings");
+    const hasMenu = () => barHas(topPage, (node) => attr(node, "role") === "menu");
+    expect(await hasMenu()).toBe(true);
+    await topPage.keyboard.press("Escape");
+    expect(await hasMenu()).toBe(false);
+    expect(await isUp("#modal"), "Escape closed the menu").toBe(true);
+    await topPage.keyboard.press("Escape");
+    expect(await isUp("#modal"), "with neither open, Escape is the dialog's").toBe(false);
+  });
+  test("closing the player gives the focus back inside the dialog", async () => {
+    await showModal("#modal");
+    await topPage.focus("#before");
+    await pick(worker, topPage, topUrl, "#modal img");
+    expect(await pressControl(topPage, "Close")).toBe(true);
+    expect(await waitRestored(topPage, "#modal img")).toBe(true);
+    expect(await topPage.evaluate(() => document.activeElement?.id)).toBe("before");
+  });
+
+  test("a frame can be saved from inside a modal dialog", async () => {
+    const started: string[] = [];
+    const session = await chrome!.target().createCDPSession();
+    session.on("Browser.downloadWillBegin", (event) => started.push(event.suggestedFilename));
+    await mkdir(downloadsDir, { recursive: true });
+    await session.send("Browser.setDownloadBehavior", {
+      behavior: "allow",
+      downloadPath: downloadsDir,
+      eventsEnabled: true,
+    });
+    await showModal("#modal");
+    await pick(worker, topPage, topUrl, "#modal img");
+    expect(await pressControl(topPage, "Settings")).toBe(true);
+    for (const node of (await barNodes(topPage)).flat()) {
+      if (attr(node, "role") !== "menuitem") continue;
+      if (!(await onNode(topPage, node, (el) => el.textContent)).includes("Save frame")) continue;
+      await clickNode(topPage, node);
+      break;
+    }
+    await expect.poll(() => started, { timeout: READY_MS }).toEqual(["cat-f001.png"]);
+    // The message about it is inside the dialog too, where it can be seen.
+    const toast = await topPage.evaluate(() =>
+      [...document.querySelectorAll("#modal > div")]
+        .map((el) => el.shadowRoot?.querySelector(".toast")?.textContent)
+        .find(Boolean),
+    );
+    expect(toast).toBe("Frame saved");
+    await session.detach();
+  });
+
+  test("the pick outline shows, and the loading message can be cancelled", async () => {
+    await showModal("#slow");
+    await armPick(worker, topUrl);
+    await topPage.hover("#slow img");
+    await settled();
+    const { left } = await sampleImage(topPage, "#slow img");
+    expect(left[2] - left[0], `no blue tint: rgb(${left.join(",")})`).toBeGreaterThan(20);
+
+    await topPage.click("#slow img");
+    const cancel = await topPage.waitForFunction(
+      () => {
+        for (const el of document.querySelectorAll("#slow > div")) {
+          const button = el.shadowRoot?.querySelector(".cancel");
+          const r = button?.getBoundingClientRect();
+          if (r) return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }
+        return false;
+      },
+      { timeout: READY_MS },
+    );
+    const { x, y } = (await cancel.jsonValue()) as { x: number; y: number };
+    await topPage.mouse.click(x, y);
+    await new Promise((resolve) => setTimeout(resolve, SLOW_MS + 500));
+    expect(await visibility(topPage, "#slow img")).toBe("");
+    expect(await jiffyHosts(topPage)).toEqual({ overlays: 0, controls: 0 });
+    expect(await topPage.$$eval("#slow > div", (els) => els.length)).toBe(0);
+  });
+
+  test("goes away with its dialog, and comes back with it", async () => {
+    await showModal("#modal");
+    await pick(worker, topPage, topUrl, "#modal img");
+    await topPage.evaluate(() => document.querySelector<HTMLDialogElement>("#modal")!.close());
+    await settled();
+    const bar = (await findControl(topPage, isBar))!;
+    expect(await onNode(topPage, bar, (el) => el.getClientRects().length)).toBe(0);
+    await showModal("#modal");
+    await settled();
+    expectFrame(await sampleImage(topPage, "#modal img"), 0, "after reopening");
+    await useAndClose("#modal img", "#modal");
+  });
+  // Not modal this time, so an ordinary part of the page, and the player with it.
+  test("follows its image out of the top layer", async () => {
+    await showModal("#modal");
+    await pick(worker, topPage, topUrl, "#modal img");
+    await topPage.evaluate(() => {
+      const dialog = document.querySelector<HTMLDialogElement>("#modal")!;
+      dialog.close();
+      dialog.show();
+    });
+    await settled();
+    expectFrame(await sampleImage(topPage, "#modal img"), 0, "after show()");
+    expect(await pressControl(topPage, "Next frame")).toBe(true);
+    expectFrame(await sampleImage(topPage, "#modal img"), 1, "after Next frame");
+    expect(
+      await topPage.evaluate(
+        () =>
+          [...document.documentElement.children].filter(
+            (el) => (el as HTMLElement).style.zIndex !== "",
+          ).length,
+      ),
+      "both hosts are back on <html>",
+    ).toBe(2);
+  });
+  test("stays on the image as the element around it goes fullscreen and back", async () => {
+    await pick(worker, topPage, topUrl, "#full img");
+    await fullscreen("#full");
+    await settled();
+    expectFrame(await sampleImage(topPage, "#full img"), 0, "in fullscreen");
+    expect(await pressControl(topPage, "Next frame")).toBe(true);
+    expectFrame(await sampleImage(topPage, "#full img"), 1, "stepped in fullscreen");
+    await focusBar(topPage);
+    await exitFullscreen();
+    await settled();
+    expectFrame(await sampleImage(topPage, "#full img"), 1, "out of fullscreen");
+    expect(await isInBar(), "the bar keeps the focus").toBe(true);
+    await useAndCloseOnPage();
+  });
+  // Nothing can go inside an image, and Chrome lets nothing outside it be used.
+  test("covers an image that goes fullscreen itself, without the bar", async () => {
+    await pick(worker, topPage, topUrl, "#full img");
+    await fullscreen("#full img");
+    await settled();
+    // Halfway down, as the browser letterboxes it.
+    expectFrame(await sampleImage(topPage, "#full img", topPage, 0.5), 0, "in fullscreen");
+    const barVisibility = async () =>
+      onNode(
+        topPage,
+        (await findControl(topPage, isBar))!,
+        (el) => getComputedStyle(el).visibility,
+      );
+    expect(await barVisibility()).toBe("hidden");
+    await exitFullscreen();
+    await settled();
+    expect(await barVisibility()).toBe("visible");
+    expect(await pressControl(topPage, "Next frame")).toBe(true);
+    await useAndCloseOnPage();
+  });
+  /** With the player on frame 1 and its image back in the page. */
+  async function useAndCloseOnPage(): Promise<void> {
+    expectFrame(await sampleImage(topPage, "#full img"), 1, "back in the page");
+    expect(await pressControl(topPage, "Previous frame")).toBe(true);
+    expectFrame(await sampleImage(topPage, "#full img"), 0, "after Previous frame");
+    expect(await pressControl(topPage, "Close")).toBe(true);
+    expect(await waitRestored(topPage, "#full img")).toBe(true);
+    expect(await jiffyHosts(topPage)).toEqual({ overlays: 0, controls: 0 });
+  }
 });
