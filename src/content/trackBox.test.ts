@@ -160,6 +160,27 @@ test("a CSS transition or animation on the chain repositions", () => {
   card.remove();
 });
 
+// A `:hover` rule without a transition changes the image's look and fires nothing
+// but these on the element that is hovered.
+test("the pointer entering or leaving something around the image repositions", () => {
+  const card = document.createElement("div");
+  const other = document.createElement("div");
+  document.body.append(card, other);
+  const { calls, stop } = setup(card);
+  card.dispatchEvent(new window.Event("pointerenter")); // doesn't bubble
+  flushFrame();
+  assert.equal(calls(), 2, "the card becoming hovered repositions");
+  card.dispatchEvent(new window.Event("pointerleave"));
+  flushFrame();
+  assert.equal(calls(), 3, "so does it ceasing to be");
+  other.dispatchEvent(new window.Event("pointerenter"));
+  flushFrame();
+  assert.equal(calls(), 3, "an element beside the image doesn't");
+  stop();
+  card.remove();
+  other.remove();
+});
+
 // Neither need resize or scroll anything, but the image enters or leaves the top
 // layer, and what covers it has to follow.
 test("a dialog around the image toggling, or fullscreen, repositions", () => {

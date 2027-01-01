@@ -20,17 +20,24 @@ const SCROLL_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 //
 // `toggle` is a dialog or popover around the image opening or closing, which takes
 // it into or out of the top layer.
+//
+// `pointerenter` and `pointerleave` are an element starting and ceasing to match
+// `:hover`, where a rule without a transition changes the image's look with no
+// other sign. The image itself is hidden under a player, so the pointer only ever
+// reaches what is around it: `.card:hover img` applies, `img:hover` doesn't.
 const STYLE_EVENTS = [
   "transitionrun",
   "transitionend",
   "transitioncancel",
   "animationend",
   "toggle",
+  "pointerenter",
+  "pointerleave",
 ];
 const STYLE_EVENT_OPTS: AddEventListenerOptions = { passive: true, capture: true };
 
-// The attributes a script writes to fade, move or turn an element: its inline
-// style directly, or a class that pulls in rules that do.
+// The attributes a script writes to fade, move, turn or restyle an element: its
+// inline style directly, or a class that pulls in rules that do.
 const STYLE_ATTRIBUTES = ["style", "class"];
 
 /**
