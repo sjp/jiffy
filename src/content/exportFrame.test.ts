@@ -183,21 +183,40 @@ test("a clipboard that can't take images rejects", async () => {
   await assert.rejects(() => exporter.copy(0), /clipboard/, "no clipboard → rejects");
 });
 
-// The anchor click would navigate in jsdom; intercept it to observe the
-// download instead (and to keep the virtual console quiet).
-// A list rather than a `let`: control-flow analysis can't see an assignment
-// made inside a listener, and would narrow the variable to `null` at the
-// assertions below.
-const clicks: Array<{ download: string; href: string }> = [];
-document.addEventListener(
-  "click",
-  (event) => {
-    const anchor = event.target as HTMLAnchorElement;
-    clicks.push({ download: anchor.download, href: anchor.href });
-    event.preventDefault();
+// The download link is made in a frame of its own, in a closed shadow root. Each
+// frame's document is reached through the getter the export itself uses, and a
+// link made there records its click instead of navigating, which jsdom can't do.
+const clicks: Array<{ download: string; href: string; attached: boolean }> = [];
+const frameDocument = Object.getOwnPropertyDescriptor(
+  window.HTMLIFrameElement.prototype,
+  "contentDocument",
+)!;
+const savingFrames: HTMLIFrameElement[] = [];
+Object.defineProperty(window.HTMLIFrameElement.prototype, "contentDocument", {
+  configurable: true,
+  get(this: HTMLIFrameElement) {
+    const owner = frameDocument.get!.call(this) as Document;
+    savingFrames.push(this);
+    const createElement = owner.createElement.bind(owner);
+    owner.createElement = (name: string) => {
+      const link = createElement(name) as HTMLAnchorElement;
+      link.click = () => {
+        clicks.push({ download: link.download, href: link.href, attached: link.isConnected });
+      };
+      return link;
+    };
+    return owner;
   },
-  true,
-);
+});
+
+// Everything the page's own document hears of while frames are being saved.
+const pageSaw: string[] = [];
+new window.MutationObserver((records) => {
+  for (const { addedNodes } of records) {
+    for (const node of addedNodes) pageSaw.push((node as Element).outerHTML);
+  }
+}).observe(document, { childList: true, subtree: true });
+document.addEventListener("click", () => pageSaw.push("a click"), true);
 
 const revoked: string[] = [];
 let objectUrls = 0;
@@ -228,21 +247,30 @@ describe("save downloads the encoded frame", () => {
     assert.equal(clicks.length, 1, "the download was triggered");
     assert.equal(clicks[0]!.download, "cat-f005.png", "named after the image and the frame");
     assert.equal(clicks[0]!.href, "blob:test/1", "points at the encoded frame");
-    assert.equal(document.querySelector("a[download]"), null, "the anchor is not left behind");
+  });
+
+  test("the page sees neither the link nor the frame it is in", () => {
+    assert.equal(clicks[0]!.attached, false, "the link is never attached");
+    const root = savingFrames[0]!.getRootNode() as ShadowRoot;
+    assert.equal(root.mode, "closed", "its frame is out of the page's reach");
+    assert.equal(pageSaw.length, 1, "only the host was added to the page");
+    assert.doesNotMatch(pageSaw[0]!, /blob:|<a|<iframe/, "and it says nothing of the download");
   });
 
   test("the object URL is released only after the download has started", () => {
     // The object URL is released, but only after the browser has had a chance to
     // start reading it — revoking inline can cancel the download.
     assert.deepEqual(revoked, [], "not revoked while the download is starting");
+    assert.equal(savingFrames[0]!.isConnected, true, "nor is its frame taken away");
     assert.equal(deferred.length, 1, "a revoke was scheduled");
     deferred[0]!();
     assert.deepEqual(revoked, ["blob:test/1"], "the blob is released afterwards");
+    assert.equal(savingFrames[0]!.isConnected, false, "and the frame goes with it");
   });
 
   test("a document with no <body> still gets its download", async () => {
     // A document with no <body> (an SVG or XML document) still gets its download:
-    // the anchor goes on the root element instead.
+    // the frame it starts from goes on the root element instead.
     const body = document.body;
     body.remove();
     globals.setTimeout = () => 0;
@@ -254,6 +282,5 @@ describe("save downloads the encoded frame", () => {
     }
     assert.equal(clicks.length, 2, "the download was triggered without a <body>");
     assert.equal(clicks[1]!.download, "cat-f001.png");
-    assert.equal(document.querySelector("a[download]"), null, "and the anchor is removed");
   });
 });

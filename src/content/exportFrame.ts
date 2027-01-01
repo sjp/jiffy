@@ -12,9 +12,11 @@
 //     `ClipboardItem` as a PROMISE and `write()` is called immediately, inside
 //     the click, rather than after awaiting the bytes.
 //   Download — a temporary `<a download>` pointed at an object URL. This needs
-//     no permission at all, where the `downloads` API would.
+//     no permission at all, where the `downloads` API would. The URL belongs to
+//     the page's origin, so the link is kept where the page can't see it (see
+//     `download`).
 import type { FrameSource } from "../engine/frameSource";
-import { bodyOrRoot } from "./host";
+import { createHost } from "./host";
 
 const PNG_TYPE = "image/png";
 
@@ -111,19 +113,52 @@ async function writeToClipboard(png: Promise<Blob>): Promise<void> {
 /** How long an object URL is left alive after the download has been triggered. */
 const OBJECT_URL_TTL_MS = 10_000;
 
-/** Save `blob` to the user's downloads via a throwaway anchor. */
-function download(blob: Blob, filename: string): void {
+/**
+ * Save `blob` to the user's downloads via a throwaway anchor.
+ *
+ * The object URL has the page's own origin, so a page script that learns it can
+ * `fetch()` the frame — including one from an image the same-origin policy
+ * keeps from it. Two things would tell it. An anchor in the page's document is
+ * visible to a MutationObserver and to a click listener, so this one is never
+ * attached. And a click on any anchor the page's document owns, attached or
+ * not, fires `navigate` on the page's `window.navigation` with the URL in it,
+ * so this one belongs to an empty <iframe> instead, whose `navigation` is its
+ * own. A closed shadow root holds that frame: the page can't get at it there,
+ * and frames in a shadow tree aren't listed in `window.frames`.
+ */
+async function download(blob: Blob, filename: string): Promise<void> {
+  const { shadow, remove } = createHost({
+    position: "fixed",
+    zIndex: "auto",
+    mode: "closed",
+    pointerEvents: "none",
+  });
+  const frame = document.createElement("iframe");
+  frame.style.display = "none";
+  // An engine may swap the frame's first document for another as it loads, which
+  // would drop a click made in the first one.
+  await new Promise<void>((resolve) => {
+    frame.addEventListener("load", () => resolve(), { once: true });
+    shadow.appendChild(frame);
+  });
+  const owner = frame.contentDocument;
+  if (!owner) {
+    remove();
+    throw new Error("exportFrame: no document to start the download from");
+  }
+
   const href = URL.createObjectURL(blob);
-  const link = document.createElement("a");
+  const link = owner.createElement("a");
   link.href = href;
   link.download = filename;
-  link.style.display = "none";
-  bodyOrRoot().appendChild(link);
   link.click();
-  link.remove();
-  // Revoking immediately can cancel a download the browser hasn't finished
-  // reading; a short grace period frees the bytes without pinning them.
-  setTimeout(() => URL.revokeObjectURL(href), OBJECT_URL_TTL_MS);
+  // Revoking the URL or removing the frame immediately can cancel a download the
+  // browser hasn't finished reading; a short grace period frees the bytes
+  // without pinning them.
+  setTimeout(() => {
+    URL.revokeObjectURL(href);
+    remove();
+  }, OBJECT_URL_TTL_MS);
 }
 
 /** Bind the export actions to one image's frames and its URL (for the name). */
@@ -132,7 +167,7 @@ export function createFrameExport(source: ExportSource, url: string): FrameExpor
     // Not `async`: the encode must be handed over unresolved (see writeToClipboard).
     copy: (index) => writeToClipboard(frameToPng(source, index)),
     save: async (index) => {
-      download(await frameToPng(source, index), frameFileName(url, index));
+      await download(await frameToPng(source, index), frameFileName(url, index));
     },
   };
 }

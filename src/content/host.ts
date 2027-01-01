@@ -107,7 +107,7 @@ export function containingBlockOrigin(host: Element): { x: number; y: number } {
  * every document has a <body>: an SVG or other XML document has none, and in a
  * frameset `document.body` is the <frameset>, which renders no other children.
  */
-export function bodyOrRoot(): Element {
+function bodyOrRoot(): Element {
   const body = document.body;
   return body?.localName === "body" ? body : document.documentElement;
 }
