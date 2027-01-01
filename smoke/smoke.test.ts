@@ -85,6 +85,7 @@ import puppeteer, {
 } from "puppeteer-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 
+import { gifFile } from "../src/test/gifEncoder.ts";
 import { GIF } from "../src/test/gifFixture.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -109,6 +110,7 @@ const READY_MS = 30_000;
 const GIF_INFO = "GIF · 2 frames · 0.2s";
 const WEBP_INFO = "WebP · 2 frames · 0.2s";
 const APNG_INFO = "APNG · 2 frames · 0.2s";
+const LONG_INFO = "GIF · 480 frames · 48.0s";
 
 // ---------------------------------------------------------------- the fixture
 
@@ -190,7 +192,8 @@ img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
  * encoder (see src/test/fixtures/make.sh). Both decoders rebuild every frame
  * as a file of its own and hand it to `createImageBitmap`, which only a browser
  * can say it accepts. Beside them, a GIF that gives its own size as 0×0, which
- * the browser shows at the size of its first frame.
+ * the browser shows at the size of its first frame, and one too long to hold in
+ * memory decoded.
  */
 const FORMATS_HTML = `<!doctype html>
 <html lang="en">
@@ -206,6 +209,7 @@ const FORMATS_HTML = `<!doctype html>
   <img id="webp" src="/cat.webp" alt="WebP">
   <img id="apng" src="/cat.png" alt="APNG">
   <img id="sizeless" src="/sizeless.gif" alt="GIF declared as 0×0">
+  <img id="long" src="/long.gif" alt="long GIF">
 </body>
 </html>
 `;
@@ -217,6 +221,33 @@ COLOUR_GIF.set([0xff, 0x00, 0x00, 0x00, 0x00, 0xff], 13);
 /** The GIF with its logical screen declared as 0×0. */
 const SIZELESS_GIF = Buffer.from(GIF);
 SIZELESS_GIF.fill(0, 6, 10);
+
+/**
+ * The GIF's two frames at 1920×1080, 240 times over. Decoded, its frames take
+ * about 1.3 GB, over the most Jiffy allows on any machine, so they have to be
+ * decoded as they are shown.
+ */
+const LONG_GIF = ((): Buffer => {
+  const [width, height] = [1920, 1080];
+  const pair = [0, 1].map((left) => ({
+    width,
+    height,
+    pixels: Uint8Array.from({ length: width * height }, (_, i) =>
+      i % width < width / 2 ? left : 1 - left,
+    ),
+    minCodeSize: 2,
+    gce: { delay: 10 },
+  }));
+  const globalTable = [0, 0, 0, 0xff, 0xff, 0xff];
+  const once = Buffer.from(gifFile({ width, height, globalTable, frames: pair, trailer: false }));
+  const head = 13 + globalTable.length;
+  const both = once.subarray(head);
+  return Buffer.concat([
+    once.subarray(0, head),
+    ...Array.from({ length: 240 }, () => both),
+    Buffer.of(0x3b),
+  ]);
+})();
 
 /** How long the GIF is held back from whoever `/slow.gif?<who>` names. */
 const SLOW_MS = 1500;
@@ -431,6 +462,7 @@ async function startServer(): Promise<{ server: Server; port: number }> {
     // Served as image/png, as APNGs usually are.
     "/cat.png": ["image/png", await readFile(path.join(fixtures, "apngasm-2x1.png"))],
     "/sizeless.gif": ["image/gif", SIZELESS_GIF],
+    "/long.gif": ["image/gif", LONG_GIF],
   };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
@@ -2005,7 +2037,7 @@ describe("a page with a strict Content-Security-Policy", () => {
 });
 
 // One at a time, so the only control bar on the page is the one being driven.
-describe("WebP, APNG and a GIF declared as 0×0", () => {
+describe("WebP, APNG, a GIF declared as 0×0 and a long one", () => {
   let formatsPage: Page;
   let formatsUrl: string;
   let seen: Seen;
@@ -2020,6 +2052,7 @@ describe("WebP, APNG and a GIF declared as 0×0", () => {
     { format: "WebP", selector: "#webp", info: WEBP_INFO },
     { format: "APNG", selector: "#apng", info: APNG_INFO },
     { format: "GIF declared as 0×0", selector: "#sizeless", info: GIF_INFO },
+    { format: "long GIF", selector: "#long", info: LONG_INFO },
   ])("an animated $format", ({ format, selector, info }) => {
     beforeAll(() => pick(worker, formatsPage, formatsUrl, selector));
 
