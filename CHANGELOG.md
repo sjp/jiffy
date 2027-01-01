@@ -206,6 +206,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   above it, and a long one wraps in a narrow window.
 - `Esc` while choosing an image only cancels the choice. It also closed the
   dialog or lightbox the image was in.
+- Choosing **Choose an image** again while already choosing gives you the full
+  minute again, in embedded frames too.
 
 ### Security
 

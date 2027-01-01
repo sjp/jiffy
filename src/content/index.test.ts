@@ -6,7 +6,7 @@
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
 
-import { describe, test } from "vitest";
+import { describe, test, vi } from "vitest";
 
 import type { StatusFn } from "./controller.ts";
 import {
@@ -166,6 +166,21 @@ test("the Escape that ends a pick is kept from the page, and the next one isn't"
   assert.equal(key("keyup"), false);
   assert.deepEqual(seen, ["keydown", "keyup"]);
   for (const type of ["keydown", "keyup"]) document.removeEventListener(type, spy, true);
+});
+
+test("choosing to pick again starts the time limit again", () => {
+  vi.useFakeTimers();
+  try {
+    enterPickMode();
+    vi.advanceTimersByTime(58_000);
+    enterPickMode();
+    vi.advanceTimersByTime(58_000);
+    assert.equal(isPicking(), true, "the second pick has its own 60 seconds");
+    vi.advanceTimersByTime(2_000);
+    assert.equal(isPicking(), false, "and no more than that");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("clicking a non-image exits pick mode and the click isn't swallowed", () => {

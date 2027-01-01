@@ -329,6 +329,10 @@ async function togglePlayer(
 }
 
 export function enterPickMode(): void {
+  // Choosing to pick again while a pick is on starts its time again. This frame
+  // may still be armed from before even if another has dropped out.
+  clearTimeout(pickTimer);
+  pickTimer = setTimeout(exitPickMode, PICK_TIMEOUT_MS);
   if (picking) return;
   picking = true;
   // The user has declared intent, so warm the bundle now rather than on the
@@ -346,7 +350,6 @@ export function enterPickMode(): void {
   // Self-disarming safety nets, all local to this frame (see endPick).
   document.addEventListener("visibilitychange", onPickVisibilityChange);
   window.addEventListener("blur", exitPickMode);
-  pickTimer = setTimeout(exitPickMode, PICK_TIMEOUT_MS);
 }
 
 /** Leave pick mode in THIS frame only. Idempotent. */
