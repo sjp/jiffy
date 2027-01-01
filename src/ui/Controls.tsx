@@ -119,6 +119,17 @@ function fitMenu(menu: HTMLElement): MenuFit | null {
   return { below: down, maxHeight: Math.max(down ? below : above, 0) };
 }
 
+/**
+ * Whether this is Space on a focused button, which presses that button, as
+ * everywhere else on the web; people who work by keyboard, switch or screen
+ * reader count on it. The browser clicks the button when the key comes up, but
+ * only if nothing cancelled the keydown, and it doesn't scroll the page either.
+ * So the bar has to leave the event alone altogether, Play included: that one
+ * toggles through its own click, and would toggle twice if the key did it too.
+ */
+const pressesButton = ({ key, target }: KeyboardEvent): boolean =>
+  key === " " && target instanceof Element && target.closest("button") !== null;
+
 const isTrusted = (event: Event): boolean => event.isTrusted;
 
 // How long a keyboard change's confirmation ("Speed: 2×") stays up.
@@ -397,6 +408,7 @@ export function Controls({
           event.preventDefault();
           return;
         }
+        if (pressesButton(event)) return;
         const keys = {
           settings,
           change: changeFromKey,

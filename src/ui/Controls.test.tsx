@@ -48,7 +48,7 @@ describe("the controls bar drives the engine", () => {
   });
   afterAll(() => render(null, container));
 
-  const press = async (key: string, init: KeyboardEventInit = {}) => {
+  const press = async (key: string, init: KeyboardEventInit = {}, target: Element = bar) => {
     const event = new window.KeyboardEvent("keydown", {
       ...init,
       key,
@@ -56,7 +56,7 @@ describe("the controls bar drives the engine", () => {
       cancelable: true,
     });
     await act(() => {
-      bar.dispatchEvent(event);
+      target.dispatchEvent(event);
     });
     return event;
   };
@@ -116,6 +116,29 @@ describe("the controls bar drives the engine", () => {
     assert.equal(engine.state.index, 1, ". steps forward");
     await press(",");
     assert.equal(engine.state.index, 0, ", steps back");
+  });
+
+  // jsdom doesn't turn Space into a click, so what can be checked here is that
+  // the keydown is left alone, which is what lets a browser do it. The smoke
+  // test presses the real key.
+  test("Space is left to a focused button, and toggles from anywhere else", async () => {
+    for (const button of buttons()) {
+      const label = button.getAttribute("aria-label");
+      const space = await press(" ", {}, button);
+      assert.equal(space.defaultPrevented, false, `Space on ${label} is left to the browser`);
+      assert.equal(engine.state.playing, false, `…and doesn't play from ${label} by itself`);
+    }
+
+    const scrubber = container.querySelector(".scrubber")!;
+    const space = await press(" ", {}, scrubber);
+    assert.equal(engine.state.playing, true, "Space on the scrubber toggles play");
+    assert.equal(space.defaultPrevented, true, "…and doesn't scroll the page");
+
+    // Only Space: the other shortcuts still work with a button focused.
+    await press("ArrowRight", {}, next);
+    assert.equal(engine.state.index, 1, "ArrowRight on a button steps forward");
+    await press("ArrowLeft", {}, next);
+    assert.equal(engine.state.index, 0, "ArrowLeft on a button steps back");
   });
 
   // Speed and loop keys change the settings the menu shows, and the bar says

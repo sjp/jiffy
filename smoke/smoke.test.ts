@@ -72,7 +72,7 @@ import puppeteer, {
   type Page,
   type WebWorker,
 } from "puppeteer-core";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 
 import { GIF } from "../src/test/gifFixture.ts";
 
@@ -524,10 +524,15 @@ async function pressControl(page: Page, label: string): Promise<boolean> {
   return true;
 }
 
+/** Focus the first control for which `matches` holds, so real key presses go to it. */
+async function focusControl(page: Page, matches: (node: DomNode) => boolean): Promise<void> {
+  const control = await findControl(page, matches);
+  await onNode(page, control!, (el) => el.focus());
+}
+
 /** Focus the first control bar, so real key presses go to it. */
-async function focusBar(page: Page): Promise<void> {
-  const bar = await findControl(page, isBar);
-  await onNode(page, bar!, (el) => el.focus());
+function focusBar(page: Page): Promise<void> {
+  return focusControl(page, isBar);
 }
 
 /** Whether the first control bar has something in it for which `matches` holds. */
@@ -1075,6 +1080,128 @@ describe("a transformed, scrolled page with a same-origin and a cross-origin ima
     });
   });
 
+  test("the page logged no uncaught errors", () => {
+    expect(seen.pageErrors).toEqual([]);
+  });
+});
+
+// Turning Space into a click is the browser's doing, which jsdom doesn't
+// imitate, so only real key presses can show that Space presses the button
+// with the focus, and that it does so once.
+describe("Space on the player bar", () => {
+  let spacePage: Page;
+  let seen: Seen;
+  const labelled = (label: string) => (node: DomNode) => attr(node, "aria-label") === label;
+  const hasRole = (role: string) => (node: DomNode) => attr(node, "role") === role;
+  /** Focus the control labelled `label` and press Space on it. */
+  const spaceOn = async (label: string): Promise<void> => {
+    await focusControl(spacePage, labelled(label));
+    await spacePage.keyboard.press("Space");
+  };
+  /** Whether it is playing, going by what the play button offers to do. */
+  const isPlaying = (): Promise<boolean> => barHas(spacePage, labelled("Pause"));
+  /**
+   * Wait for the focus to reach something with `role`. The menu and the help
+   * take it just after they appear, and a key pressed before that goes elsewhere.
+   */
+  const focusReaches = async (role: string): Promise<void> => {
+    const bar = (await findControl(spacePage, isBar))!;
+    const focusedRole = () =>
+      onNode(
+        spacePage,
+        bar,
+        (el) => (el.getRootNode() as ShadowRoot).activeElement?.getAttribute("role") ?? null,
+      );
+    await expect.poll(focusedRole).toBe(role);
+  };
+  /** Menu rows are told apart by their text; the focused one is the one pressed. */
+  const focusRow = async (text: string): Promise<void> => {
+    for (const node of (await barNodes(spacePage)).flat()) {
+      if (!(attr(node, "class") ?? "").split(" ").includes("menu-row")) continue;
+      if (!(await onNode(spacePage, node, (el) => el.textContent))?.includes(text)) continue;
+      await onNode(spacePage, node, (el) => el.focus());
+      return;
+    }
+    throw new Error(`no menu row says ${text}`);
+  };
+
+  beforeAll(async () => {
+    const url = `http://127.0.0.1:${port}/?space`;
+    spacePage = await chrome!.newPage();
+    seen = watch(spacePage);
+    await spacePage.goto(url, { waitUntil: "load" });
+    await spacePage.evaluate((y) => window.scrollTo(0, y), SCROLL_Y);
+    await pick(worker, spacePage, url, "#local");
+    // The GIF plays through once, which is over too soon to check on. Loop it.
+    await focusBar(spacePage);
+    await spacePage.keyboard.press("l");
+  });
+  // Space scrolls a page that gets it, and every step here has room to.
+  afterEach(async () => {
+    const scrolled = await spacePage.evaluate(
+      () =>
+        new Promise<number>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.scrollY))),
+        ),
+    );
+    expect(scrolled, "Space scrolled the page").toBe(SCROLL_Y);
+  });
+
+  test("steps a frame on Next frame, without playing", async () => {
+    await spaceOn("Next frame");
+    expect(await isPlaying()).toBe(false);
+    expectFrame(await sampleImage(spacePage, "#local"), 1, "after Space on Next frame");
+  });
+  test("steps back on Previous frame", async () => {
+    await spaceOn("Previous frame");
+    expect(await isPlaying()).toBe(false);
+    expectFrame(await sampleImage(spacePage, "#local"), 0, "after Space on Previous frame");
+  });
+  test("plays on Play, then pauses on the same button", async () => {
+    await spaceOn("Play");
+    expect(await isPlaying()).toBe(true);
+    await spacePage.keyboard.press("Space");
+    expect(await isPlaying()).toBe(false);
+  });
+  test("toggles on the scrubber and on the bar itself", async () => {
+    await spaceOn("Seek");
+    expect(await isPlaying()).toBe(true);
+    await focusBar(spacePage);
+    await spacePage.keyboard.press("Space");
+    expect(await isPlaying()).toBe(false);
+  });
+  test("opens the menu on Settings", async () => {
+    await spaceOn("Settings");
+    expect(await barHas(spacePage, hasRole("menu"))).toBe(true);
+    await focusReaches("menuitemcheckbox");
+    expect(await isPlaying()).toBe(false);
+  });
+  test("flips a toggle row in the menu", async () => {
+    const loops = (node: DomNode): boolean =>
+      hasRole("menuitemcheckbox")(node) && attr(node, "aria-checked") === "true";
+    expect(await barHas(spacePage, loops)).toBe(true);
+    await focusRow("Loop");
+    await spacePage.keyboard.press("Space");
+    expect(await barHas(spacePage, loops)).toBe(false);
+  });
+  test("opens the shortcuts help from its menu row, and toggles there", async () => {
+    await focusRow("Keyboard shortcuts");
+    await spacePage.keyboard.press("Space");
+    expect(await barHas(spacePage, hasRole("dialog"))).toBe(true);
+    await focusReaches("dialog");
+    expect(await isPlaying()).toBe(false);
+    // The help takes the focus and has no buttons, so Space is the shortcut it lists.
+    await spacePage.keyboard.press("Space");
+    expect(await isPlaying()).toBe(true);
+    await spacePage.keyboard.press("Space");
+    expect(await isPlaying()).toBe(false);
+    await spacePage.keyboard.press("Escape");
+  });
+  test("closes the player on Close", async () => {
+    await spaceOn("Close");
+    expect(await waitRestored(spacePage, "#local")).toBe(true);
+    expect(await jiffyHosts(spacePage)).toEqual({ overlays: 0, controls: 0 });
+  });
   test("the page logged no uncaught errors", () => {
     expect(seen.pageErrors).toEqual([]);
   });

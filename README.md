@@ -102,6 +102,9 @@ Click the player bar (or Tab to it) to focus it, then:
 | `L`       | Loop on / off                 |
 | `?`       | Show / hide this list         |
 
+With the focus on one of the bar's buttons, which clicking it also does, `Space`
+presses that button instead.
+
 Shortcuts only affect the player bar you've focused — they won't disturb other
 GIFs on the page or get in the way when you're typing in a text box. Keys held
 with Ctrl, Cmd or Alt are left to the browser, so shortcuts like Alt+← (back)
