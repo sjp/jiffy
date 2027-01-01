@@ -207,6 +207,43 @@ test("the keyframe path matches the reference over every access pattern", async 
   }
 });
 
+/** Count the bitmaps `run` has copied from a canvas and the patches it has drawn. */
+async function countWork(run: () => Promise<void>): Promise<{ copies: number; patches: number }> {
+  const work = { copies: 0, patches: 0 };
+  const proto = Object.getPrototypeOf(new FakeOffscreenCanvas(1, 1).getContext()) as {
+    drawImage: (...args: unknown[]) => void;
+  };
+  const realDraw = proto.drawImage;
+  const realCreate = globalThis.createImageBitmap;
+  // A patch is staged on a canvas; a keyframe is restored from a bitmap.
+  proto.drawImage = function (this: unknown, ...args: unknown[]) {
+    if (args[0] instanceof FakeOffscreenCanvas) work.patches++;
+    realDraw.apply(this, args);
+  };
+  globalThis.createImageBitmap = ((...args: Parameters<typeof realCreate>) => {
+    work.copies++;
+    return realCreate(...args);
+  }) as typeof realCreate;
+  try {
+    await run();
+  } finally {
+    proto.drawImage = realDraw;
+    globalThis.createImageBitmap = realCreate;
+  }
+  return work;
+}
+
+test("playing forwards copies no frame, even when it skips some", async () => {
+  for (const stride of [1, 2, 5]) {
+    const source = await build(16);
+    const work = await countWork(async () => {
+      for (let i = 0; i < FRAME_COUNT; i += stride) await source.withImage(i, () => {});
+    });
+    assert.equal(work.copies, 0, `every ${stride} frames`);
+    source.close();
+  }
+});
+
 test("keyframes really are the only bitmaps retained", async () => {
   const counted = await build(8);
   // Every bitmap the source ever lent, kept past the loan (which real callers must

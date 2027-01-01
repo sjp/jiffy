@@ -20,8 +20,8 @@
 // Cost of the trade: sequential playback costs one patch draw per displayed
 // frame, instead of zero; the overlay then draws straight from the work canvas.
 // Seeks cost up to `KEYFRAME_INTERVAL` patch draws. A small LRU keeps frames
-// reached by a seek, so scrubbing back and forth over the same neighbourhood
-// stays cheap.
+// reached by a seek or going backwards, so going over the same neighbourhood
+// again stays cheap.
 //
 // The module is split along the seam between those two costs. `buildFrameSource`
 // is the one-off compositing pass — the expensive, blocking part — and returns
@@ -576,6 +576,9 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
       restores.clear();
     },
     closedMessage: "frameSource: closed",
+    // Coming back to a frame skipped within an interval costs one replay at most,
+    // less than copying every frame that playback does show.
+    forwardReach: keyframeInterval,
   });
 
   return {

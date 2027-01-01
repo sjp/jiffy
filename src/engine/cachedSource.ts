@@ -27,6 +27,12 @@ export interface CachedSourceOptions {
   /** Message a render rejects with once the source is closed. */
   closedMessage?: string;
   cacheSize?: number;
+  /**
+   * How many frames forward of the previous request still count as playing on
+   * (default 1, the very next frame). Raise it when a frame passed over on the
+   * way is cheap to produce again.
+   */
+  forwardReach?: number;
 }
 
 /**
@@ -39,18 +45,24 @@ export interface CachedSourceOptions {
  * forwards costs the caller's one draw and nothing else. Snapshotting each frame
  * into a bitmap as well would copy the whole canvas a second time and allocate
  * on every frame, only to fill the cache with frames playback has already moved
- * past. So a frame is cached only when it isn't the one after the previous
- * request: a seek, a scrub or reverse play, where coming back to it is likely.
+ * past. So a frame is cached only when it isn't a step forwards from the previous
+ * request: a seek, a scrub back or reverse play, where coming back to it is
+ * likely. Playback that runs fast or falls behind skips frames, and the copies
+ * would cost it most just then, so a step can be up to `forwardReach` frames.
  */
 export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   const { width, height, frameCount, canvas, produce, resident, onClose } = opts;
   const cacheSize = opts.cacheSize ?? CACHE_SIZE;
+  const forwardReach = opts.forwardReach ?? 1;
   const closedMessage = opts.closedMessage ?? "source closed";
 
   const cache = new Map<number, ImageBitmap>(); // insertion-ordered → LRU
   let closed = false;
-  /** Index of the previous request, so a step forwards can be told from a seek. */
-  let previous = -2;
+  /**
+   * Index of the previous request, so a step forwards can be told from a seek.
+   * The first request is a seek, wherever it lands.
+   */
+  let previous = -Infinity;
 
   const remember = (i: number, bitmap: ImageBitmap): void => {
     cache.set(i, bitmap);
@@ -112,7 +124,7 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
     lendCanvas: boolean,
   ): R | Promise<R> => {
     const i = clampIndex(index);
-    const sequential = i === previous + 1;
+    const forwards = i > previous && i - previous <= forwardReach;
     previous = i;
     const own = resident?.(i);
     if (own) return borrow(own);
@@ -122,7 +134,7 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
       cache.set(i, hit);
       return borrow(hit);
     }
-    return render(i, borrow, lendCanvas, !lendCanvas || !sequential);
+    return render(i, borrow, lendCanvas, !lendCanvas || !forwards);
   };
 
   return {

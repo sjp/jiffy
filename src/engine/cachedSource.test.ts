@@ -197,3 +197,45 @@ test("playing forwards lends the work canvas and caches nothing", async () => {
   source.close();
   await assert.rejects(async () => source.withImage(4, value), /closed/, "a closed source rejects");
 });
+
+// Playback at a high speed, or that can't keep up, skips frames. That is still
+// playing forwards, and the wrong moment to start copying every frame.
+test("skipping a few frames forwards is still playing", async () => {
+  const long = (forwardReach?: number) => {
+    const canvas = new FakeOffscreenCanvas(1, 1);
+    return createCachedSource({
+      width: 1,
+      height: 1,
+      frameCount: 40,
+      canvas: canvas as unknown as OffscreenCanvas,
+      produce: async (i) => void canvas.data.fill(i + 1),
+      forwardReach,
+    });
+  };
+  const value = (image: ImageBitmap | OffscreenCanvas) =>
+    (image as unknown as FakeOffscreenCanvas).data[0]!;
+  const snapshots = countBitmaps();
+
+  const source = long(4);
+  assert.equal(await source.withImage(3, value), 4);
+  assert.equal(snapshots.count, 1, "the first request is a seek, however near the start");
+  for (const i of [4, 6, 9, 13]) assert.equal(await source.withImage(i, value), i + 1);
+  assert.equal(snapshots.count, 1, "no bitmap is taken of frames within reach");
+  assert.ok(!source.isResident(13), "and the source doesn't claim to have them");
+
+  assert.equal(await source.withImage(18, value), 19);
+  assert.equal(snapshots.count, 2, "a longer jump is a seek");
+  assert.equal(await source.withImage(17, value), 18);
+  assert.equal(snapshots.count, 3, "and so is going back");
+  assert.equal(await source.withBitmap(19, (bitmap) => asFakeBitmap(bitmap).data[0]), 20);
+  assert.equal(snapshots.count, 4, "a caller that needs a bitmap still gets one");
+  source.close();
+
+  // Left alone, only the very next frame counts.
+  const near = long();
+  snapshots.count = 0;
+  for (const i of [3, 4, 6]) await near.withImage(i, value);
+  assert.equal(snapshots.count, 2, "by default a skipped frame makes it a seek");
+  near.close();
+  snapshots.restore();
+});

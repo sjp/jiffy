@@ -62,7 +62,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - Playing an animation forwards draws each frame straight onto the player,
   instead of first copying the whole frame into a new image and drawing that.
   That is half the copying per frame, and no allocation, which matters most for
-  large animations.
+  large animations. Except for AVIF, it holds when playback skips frames too,
+  at a high speed or to keep up with the clock.
 - In Chrome, an animation whose frames never revert to the one before is
   composited with the browser's normal, hardware-accelerated canvas rather than
   a software one, which makes each frame cheaper to draw.
