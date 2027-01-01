@@ -31,6 +31,15 @@ export interface Overlay {
 // Sit above page content but leave headroom for the controls host.
 const OVERLAY_Z_INDEX = "2147483646";
 
+/** A frame the source is still producing. */
+interface FrameRequest {
+  index: number;
+  /** Whether the animation was playing when the frame was asked for. */
+  playing: boolean;
+  /** Something newer has been shown since, or is about to be: see `isWorthPainting`. */
+  overtaken: boolean;
+}
+
 /**
  * Position a canvas exactly over `img` and blit the engine's current frame,
  * keeping the canvas synced on scroll/resize. The canvas drawing buffer is set
@@ -182,10 +191,24 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     mounted.host.style.mixBlendMode = hostBlendMode(img, top);
   };
 
-  // Bumped on every draw request, so a bitmap that arrives after a newer frame
-  // was asked for is dropped instead of painting a stale frame over it.
-  let drawSeq = 0;
+  // At most one frame is being produced at a time, and of the frames asked for
+  // meanwhile only the newest is remembered. The source works through everything
+  // it is asked for, so when frames take longer to make than to show, asking for
+  // each of them would build up a backlog that grows for as long as the animation
+  // plays. This way a slow animation shows fewer frames, each close to where the
+  // clock is, and settles soon after a pause.
+  let running: FrameRequest | null = null;
+  /** The newest frame asked for. */
+  let wanted = -1;
+  /** The frame on the canvas; -1 before the first. */
+  let shown = -1;
   let destroyed = false;
+  // Whether any of the img's box is in the viewport. A player scrolled out of
+  // view still advances — its clock keeps running, so the position stays right —
+  // but fetching and blitting frames nobody can see is wasted work, and on a
+  // long page with several players it adds up. Assumed visible until the
+  // observer's first report, and always where there is no IntersectionObserver.
+  let onScreen = true;
 
   const blit = (image: ImageBitmap | OffscreenCanvas): void => {
     if (!ctx || destroyed) return;
@@ -194,24 +217,64 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   };
 
   /**
-   * Blit the frame at `index` (clear first so transparency shows through).
-   * Asked for as a drawable rather than a bitmap, so a frame played forwards is
-   * drawn straight from the source's work canvas: one copy, no allocation.
+   * Whether a frame that has just arrived should go on the canvas, now that
+   * another may be wanted instead.
+   *
+   * While the animation plays it has to: when frames take longer to make than to
+   * show, every one of them is late, and dropping them would leave the picture
+   * standing still. The same goes for frames asked for by dragging the scrubber.
+   * But nothing may go back in time by replacing a newer frame, and the picture
+   * shouldn't move on to yet another wrong frame once it has been paused.
    */
-  const draw = (index: number): void => {
-    if (!ctx || destroyed) return;
-    const seq = ++drawSeq;
+  const isWorthPainting = (request: FrameRequest): boolean => {
+    if (request.index === wanted) return true;
+    if (request.overtaken) return false;
+    return engine.state.playing || !(request.playing || shown === wanted);
+  };
+
+  /**
+   * Ask for the frame at `index` and blit it (clear first so transparency shows
+   * through). While another frame is being produced, only a resident one may be
+   * asked for. Asked for as a drawable rather than a bitmap, so a frame played
+   * forwards is drawn straight from the source's work canvas: one copy, no
+   * allocation.
+   */
+  const request = (index: number): void => {
+    const asked: FrameRequest = { index, playing: engine.state.playing, overtaken: false };
     const painted = source.withImage(index, (image) => {
-      if (seq === drawSeq) blit(image);
+      if (!isWorthPainting(asked)) return;
+      blit(image);
+      shown = index;
     });
     // A resident frame has already painted. One that's recomposited on demand
-    // paints when it arrives; teardown and cancellation reject instead, and
-    // there's nothing to paint either way, so swallow it. Duck-typed rather
-    // than `instanceof Promise`: the source may build its promise in another
-    // realm (Firefox's page/sandbox split).
+    // paints when it arrives; teardown, cancellation and a failed decode reject
+    // instead, and there's nothing to paint then, but the frame after it still
+    // has to be asked for. Duck-typed rather than `instanceof Promise`: the
+    // source may build its promise in another realm (Firefox's page/sandbox
+    // split).
     if (typeof (painted as Partial<PromiseLike<void>> | undefined)?.then === "function") {
-      (painted as Promise<void>).then(undefined, () => {});
+      running = asked;
+      const finish = (): void => {
+        running = null;
+        // Off screen there is nobody to draw for; coming back draws again. A
+        // frame that failed isn't retried until something asks for it again.
+        if (destroyed || !onScreen || wanted === index || wanted === shown) return;
+        request(wanted);
+      };
+      (painted as Promise<void>).then(finish, finish);
     }
+  };
+
+  /** Show the frame at `index`: at once if the source has it, or as soon as it can be made. */
+  const draw = (index: number): void => {
+    if (!ctx || destroyed) return;
+    wanted = index;
+    if (running) {
+      // Either it's the one being produced, or its turn comes after that.
+      if (running.index === index || !source.isResident(index)) return;
+      running.overtaken = true;
+    }
+    request(index);
   };
 
   // Place the canvas now, and keep it on the img's box through scroll, viewport
@@ -221,12 +284,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   // Initial paint.
   draw(engine.state.index);
 
-  // Whether any of the img's box is in the viewport. A player scrolled out of
-  // view still advances — its clock keeps running, so the position stays right —
-  // but fetching and blitting frames nobody can see is wasted work, and on a
-  // long page with several players it adds up. Assumed visible until the
-  // observer's first report, and always where there is no IntersectionObserver.
-  let onScreen = true;
+  // Keep track of whether the img can be seen.
   const visibility =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver((entries) => {
@@ -235,8 +293,12 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
           const wasOnScreen = onScreen;
           onScreen = entry.isIntersecting;
           // Coming back into view: the canvas still shows whatever frame was up
-          // when it left, so bring it to the one the engine is on now.
-          if (onScreen && !wasOnScreen) draw(engine.state.index);
+          // when it left, so bring it to the one the engine is on now. A frame
+          // still being made since before then is from where the animation was.
+          if (onScreen && !wasOnScreen) {
+            if (running) running.overtaken = true;
+            draw(engine.state.index);
+          }
         })
       : null;
   // Observed on the img, not the canvas: the canvas mirrors the img's box, and

@@ -87,6 +87,12 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- An animation whose frames take longer to make than they are shown for, such as
+  a very large APNG or WebP with short delays or an AVIF in reverse, keeps
+  moving. The picture used to stutter or stand still while the readout ran on,
+  and after a pause it could take seconds to reach the right frame. It now shows
+  as many frames as it can make, in time with the clock, and settles soon after
+  a pause. Dragging the scrubber keeps up in the same way.
 - An image keeps its look while it plays. Its border and padding used to
   disappear, with the picture stretched over them, and so did its shadow,
   outline, filter, mask, blend mode and background image; pixel art shown with
