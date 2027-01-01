@@ -45,6 +45,7 @@ export interface GifImage {
 }
 
 export interface ParsedGif {
+  /** The canvas: the logical screen, enlarged if the first image overruns it. */
   width: number;
   height: number;
   images: GifImage[];
@@ -121,8 +122,8 @@ function loopCountAt(b: Uint8Array, at: number): number | undefined {
  */
 export function parseGif(bytes: Uint8Array): ParsedGif {
   if (bytes.length < HEADER_BYTES) throw new Error("GIF header is truncated");
-  const width = readU16(bytes, 6);
-  const height = readU16(bytes, 8);
+  let width = readU16(bytes, 6);
+  let height = readU16(bytes, 8);
   const globalTable = colorTableAt(bytes[10]!, HEADER_BYTES);
   let pos = HEADER_BYTES + (globalTable ? globalTable.entries * 3 : 0);
 
@@ -179,6 +180,16 @@ export function parseGif(bytes: Uint8Array): ParsedGif {
       // The trailer (0x3b), or bytes that aren't a block: either way, done.
       break;
     }
+  }
+
+  // Some encoders declare a logical screen smaller than the picture, often 0×0
+  // or 1×1. Chromium enlarges it, each dimension on its own, to take in all of
+  // the first image, its offset included. A later image never enlarges it: what
+  // falls outside is cut off.
+  const first = images[0];
+  if (first) {
+    width = Math.max(width, first.left + first.width);
+    height = Math.max(height, first.top + first.height);
   }
 
   return { width, height, images, repeat: repeat ?? 0 };

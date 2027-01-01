@@ -504,3 +504,89 @@ test("a large canvas is refused for what playing it costs", async () => {
     "a large canvas is refused for what playing it costs, not just its frames",
   );
 });
+
+// A GIF that claims to be 1×1: the first is 3×2 at (1, 1), so the
+// canvas is 4×3, and each later one reaches past it. Whatever a frame's disposal,
+// only the part of it on the canvas is drawn and undone.
+test("a canvas grown to the first frame cuts later frames off at its edges", async () => {
+  const solid = (left: number, top: number, width: number, height: number, index: number) => ({
+    left,
+    top,
+    width,
+    height,
+    pixels: new Uint8Array(width * height).fill(index),
+    minCodeSize: 2,
+  });
+  const PREVIOUS = 3;
+  const BACKGROUND = 2;
+  const { frames, source } = await decode(
+    gifFile({
+      width: 1,
+      height: 1,
+      globalTable: [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
+      frames: [
+        { ...solid(1, 1, 3, 2, 1), gce: { delay: 10 } },
+        { ...solid(3, 2, 5, 5, 2), gce: { delay: 10, disposal: PREVIOUS } }, // partly outside
+        { ...solid(9, 9, 5, 5, 2), gce: { delay: 10, disposal: PREVIOUS } }, // wholly outside
+        { ...solid(2, 0, 9, 2, 3), gce: { delay: 10, disposal: BACKGROUND } },
+        { ...solid(0, 0, 1, 1, 2), gce: { delay: 10 } },
+      ],
+    }).slice().buffer,
+  );
+  assert.equal(frames.length, 5, "every frame is kept");
+  assert.deepEqual([source.width, source.height], [4, 3], "the canvas holds the first frame");
+
+  const names = new Map([
+    ["0,0,0,0", "."],
+    ["255,0,0,255", "r"],
+    ["0,255,0,255", "g"],
+    ["0,0,255,255", "b"],
+  ]);
+  const picture = async (index: number) => {
+    const bitmap = await copyFrame(source, index);
+    return [0, 1, 2].map((y) =>
+      [0, 1, 2, 3].map((x) => names.get(pixelAt(bitmap, x, y).join()) ?? "?").join(""),
+    );
+  };
+  const wanted = [
+    ["....", ".rrr", ".rrr"],
+    ["....", ".rrr", ".rrg"],
+    ["....", ".rrr", ".rrr"],
+    ["..bb", ".rbb", ".rrr"],
+    ["g...", ".r..", ".rrr"],
+  ];
+  // Forwards as it plays, then backwards, which replays from the keyframe.
+  for (const index of [0, 1, 2, 3, 4, 3, 2, 1, 0]) {
+    assert.deepEqual(await picture(index), wanted[index], `frame ${index}`);
+  }
+  source.close();
+});
+
+// The canvas the first frame asks for is what the budget has to be worked out
+// from: a few bytes can ask for 65535×65535, whatever the logical screen says.
+test("a canvas grown to the first frame is refused if it is over budget", async () => {
+  const claiming = (left: number, top: number, width: number, height: number) => {
+    const bytes = gifFile({
+      width: 1,
+      height: 1,
+      frames: [
+        { left, top, width: 1, height: 1, pixels: [0], minCodeSize: 2 },
+        { width: 1, height: 1, pixels: [0], minCodeSize: 2 },
+      ],
+    });
+    // The first image's size follows the 13-byte header, its separator and offset.
+    bytes.set([...u16(width), ...u16(height)], 13 + 5);
+    return bytes.slice().buffer;
+  };
+  const wide = 65535;
+  for (const [name, bytes] of [
+    ["a huge first frame", claiming(0, 0, wide, wide)],
+    ["a tiny first frame, far out", claiming(wide - 1, wide - 1, 1, 1)],
+  ] as const) {
+    await assert.rejects(
+      () => decode(bytes),
+      (err: unknown) => err instanceof DecodeBudgetError && (err.bytes ?? 0) > wide * wide * 4 * 11,
+      `${name} is refused for the canvas it needs`,
+    );
+  }
+});

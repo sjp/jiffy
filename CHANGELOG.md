@@ -185,6 +185,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   away from the bar, playback could stay paused.
 - A GIF containing an extension block Jiffy doesn't recognise plays all its
   frames. The frames after such a block used to be dropped.
+- A GIF that declares a size smaller than its first frame, often 0×0 or 1×1,
+  plays at the size the browser shows it. It used to fail with "Couldn't load
+  this image", or play cropped and stretched.
 - Messages, the pick outline and **Save frame…** work on pages without a
   `<body>`, such as frameset pages. There, messages and the outline used to
   stay invisible, and on a page with no `<body>` at all they failed with an

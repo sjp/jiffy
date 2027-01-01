@@ -304,6 +304,45 @@ test("the container yields each image's descriptor, gce and color table", () => 
   );
 });
 
+// The sizes Chromium gives the same files as their naturalWidth × naturalHeight.
+test("the first image enlarges a logical screen it overruns, and no other does", () => {
+  const image = (left: number, top: number, width: number, height: number) => ({
+    left,
+    top,
+    width,
+    height,
+    pixels: new Uint8Array(width * height),
+    minCodeSize: 2,
+  });
+  const sizeOf = (width: number, height: number, ...frames: ReturnType<typeof image>[]) => {
+    const gif = parseGif(gifFile({ width, height, frames }));
+    return [gif.width, gif.height];
+  };
+  const small = image(0, 0, 20, 20);
+
+  assert.deepEqual(sizeOf(0, 0, image(0, 0, 40, 40), small), [40, 40], "0×0");
+  assert.deepEqual(sizeOf(1, 1, image(0, 0, 40, 40), small), [40, 40], "1×1");
+  assert.deepEqual(sizeOf(20, 60, image(0, 0, 40, 40), small), [40, 60], "too narrow only");
+  assert.deepEqual(sizeOf(60, 20, image(0, 0, 40, 40), small), [60, 40], "too short only");
+  assert.deepEqual(sizeOf(0, 60, image(0, 0, 40, 40), small), [40, 60], "zero width only");
+  assert.deepEqual(sizeOf(60, 0, image(0, 0, 40, 40), small), [60, 40], "zero height only");
+  assert.deepEqual(sizeOf(20, 20, image(10, 5, 40, 40), small), [50, 45], "larger, with an offset");
+  assert.deepEqual(
+    sizeOf(45, 45, image(10, 2, 40, 40), small),
+    [50, 45],
+    "pushed out by its offset",
+  );
+  assert.deepEqual(sizeOf(20, 20, image(30, 30, 10, 10), small), [40, 40], "wholly outside");
+
+  assert.deepEqual(
+    sizeOf(60, 60, image(5, 5, 40, 40), small),
+    [60, 60],
+    "a screen that fits stays",
+  );
+  assert.deepEqual(sizeOf(20, 20, small, image(0, 0, 40, 40)), [20, 20], "a later, larger image");
+  assert.deepEqual(sizeOf(20, 20, small, image(15, 15, 20, 20)), [20, 20], "a later one's offset");
+});
+
 // Extensions are skipped by their sub-block structure, whatever they are, so
 // one this parser doesn't know about doesn't hide the frames after it.
 test("frames after an unknown extension are kept", () => {

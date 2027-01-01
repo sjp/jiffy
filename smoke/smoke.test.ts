@@ -178,7 +178,8 @@ img { display: block; width: ${IMG_W}px; height: ${IMG_H}px; }
  * The other formats, each the same two frames as the GIF, made by a real
  * encoder (see src/test/fixtures/make.sh). Both decoders rebuild every frame
  * as a file of its own and hand it to `createImageBitmap`, which only a browser
- * can say it accepts.
+ * can say it accepts. Beside them, a GIF that gives its own size as 0×0, which
+ * the browser shows at the size of its first frame.
  */
 const FORMATS_HTML = `<!doctype html>
 <html lang="en">
@@ -193,6 +194,7 @@ const FORMATS_HTML = `<!doctype html>
 <body>
   <img id="webp" src="/cat.webp" alt="WebP">
   <img id="apng" src="/cat.png" alt="APNG">
+  <img id="sizeless" src="/sizeless.gif" alt="GIF declared as 0×0">
 </body>
 </html>
 `;
@@ -200,6 +202,10 @@ const FORMATS_HTML = `<!doctype html>
 /** The GIF with its black and white swapped for red and blue, to tell it from the original. */
 const COLOUR_GIF = Buffer.from(GIF);
 COLOUR_GIF.set([0xff, 0x00, 0x00, 0x00, 0x00, 0xff], 13);
+
+/** The GIF with its logical screen declared as 0×0. */
+const SIZELESS_GIF = Buffer.from(GIF);
+SIZELESS_GIF.fill(0, 6, 10);
 
 /** How long the GIF is held back from whoever `/slow.gif?<who>` names. */
 const SLOW_MS = 1500;
@@ -350,6 +356,7 @@ async function startServer(): Promise<{ server: Server; port: number }> {
     "/cat.webp": ["image/webp", await readFile(path.join(fixtures, "img2webp-2x1.webp"))],
     // Served as image/png, as APNGs usually are.
     "/cat.png": ["image/png", await readFile(path.join(fixtures, "apngasm-2x1.png"))],
+    "/sizeless.gif": ["image/gif", SIZELESS_GIF],
   };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
@@ -1554,7 +1561,7 @@ describe("a page with a strict Content-Security-Policy", () => {
 });
 
 // One at a time, so the only control bar on the page is the one being driven.
-describe("WebP and APNG", () => {
+describe("WebP, APNG and a GIF declared as 0×0", () => {
   let formatsPage: Page;
   let formatsUrl: string;
   let seen: Seen;
@@ -1568,6 +1575,7 @@ describe("WebP and APNG", () => {
   describe.for([
     { format: "WebP", selector: "#webp", info: WEBP_INFO },
     { format: "APNG", selector: "#apng", info: APNG_INFO },
+    { format: "GIF declared as 0×0", selector: "#sizeless", info: GIF_INFO },
   ])("an animated $format", ({ format, selector, info }) => {
     beforeAll(() => pick(worker, formatsPage, formatsUrl, selector));
 
@@ -1590,7 +1598,7 @@ describe("WebP and APNG", () => {
     });
   });
 
-  test("the WebP and APNG decodes ran in a worker", () => {
+  test("their decodes ran in a worker", () => {
     expect(
       seen.workerUrls.some((url) => url.startsWith("blob:")),
       `no blob: worker was created (saw ${JSON.stringify(seen.workerUrls)})`,
