@@ -27,6 +27,9 @@ export interface Overlay {
 // Sit above page content but leave headroom for the controls host.
 const OVERLAY_Z_INDEX = "2147483646";
 
+// Far enough out that no shadow or outline reaches it.
+const CLIP_NOTHING = "-9999px";
+
 // Signatures of the transparency backdrop browsers paint on a transparent image
 // in a top-level image document, so we can preserve it (see getEffectiveBgColor):
 //   Firefox — a chrome:// noise PNG over a grey base (background: hsl(0,0%,90%) url(...))
@@ -101,6 +104,10 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   // box's top-left corner (see ./transformBox), so that is the origin it has to
   // turn about — not the centre the CSS default would use.
   mounted.host.style.transformOrigin = "0 0";
+  // The canvas may run on past a host that is trimmed (see `fitWithin`), and that
+  // mustn't give a dialog more to scroll. Containment makes it count for no more
+  // than a shadow does, without clipping the image's own shadow and outline away.
+  mounted.host.style.contain = "layout";
 
   const canvas = document.createElement("canvas");
 
@@ -210,7 +217,11 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     const shown = within ? fitWithin(box, within) : box;
     mounted.host.style.width = `${shown.width}px`;
     mounted.host.style.height = `${shown.height}px`;
-    mounted.host.style.overflow = shown === box ? "visible" : "hidden";
+    // Cut the canvas off at the edges that were trimmed, and only there.
+    const right = shown.width < box.width ? "0" : CLIP_NOTHING;
+    const bottom = shown.height < box.height ? "0" : CLIP_NOTHING;
+    mounted.host.style.clipPath =
+      shown === box ? "none" : `inset(${CLIP_NOTHING} ${right} ${bottom} ${CLIP_NOTHING})`;
     canvas.style.width = `${box.width}px`;
     canvas.style.height = `${box.height}px`;
     mounted.host.style.transform = box.transform;
