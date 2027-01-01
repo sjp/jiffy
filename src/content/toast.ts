@@ -128,15 +128,15 @@ const clamp = (value: number, min: number, max: number): number =>
 /**
  * Show a toast anchored at viewport coordinates `clientX`/`clientY`. When
  * `onCancel` is given, a ✕ button is shown (used for the cancellable "Loading…"
- * state); clicking it dismisses the toast and invokes the callback. `img` is the
- * image the message is about: in a modal dialog, the toast has to be inside it to
- * be seen or clicked.
+ * state); clicking it dismisses the toast and invokes the callback. `anchor` is the
+ * image, or other element, the message is about: in a modal dialog, the toast has to
+ * be inside it to be seen or clicked.
  */
 export function showToast(
   clientX: number,
   clientY: number,
   onCancel?: () => void,
-  img?: Element,
+  anchor?: Element,
 ): Toast {
   const { shadow, place, remove } = createHost({
     position: "fixed",
@@ -144,7 +144,7 @@ export function showToast(
     mode: "open",
     css: TOAST_CSS,
     pointerEvents: "none",
-    anchor: img,
+    anchor,
   });
 
   // The toast is the ONLY report a pick or an export ever makes, so without a live

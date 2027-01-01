@@ -27,33 +27,39 @@ export function isFullscreen(el: Element): boolean {
   return matches(el, ":fullscreen");
 }
 
-/** Where an image is, as far as the top layer is concerned. */
+/** Where an image, or whatever else a message is about, is in the top layer. */
 export interface TopLayerPlace {
   /**
-   * The nearest dialog, popover or fullscreen element the image is in, to attach
-   * to; null when it is in none, and the page itself will do.
+   * The nearest dialog, popover or fullscreen element it is in, to attach to; null
+   * when it is in none, and the page itself will do.
    */
   readonly container: Element | null;
   /**
-   * The image is in the top layer all by itself. It can't hold children, so what
-   * covers it has to be put in the top layer as well.
+   * It is an image or a video in the top layer all by itself. Neither shows
+   * children, so what covers it has to be put in the top layer as well.
    */
   readonly alone: boolean;
 }
 
 /**
- * Find `img`'s place, looking up through shadow hosts and slots: a dialog in a
- * web component's shadow tree holds the images slotted into it.
+ * Find `el`'s place, looking up through shadow hosts and slots: a dialog in a
+ * web component's shadow tree holds the images slotted into it. Anything but an
+ * image or a video can be that dialog itself.
  *
- * A dialog that is closed counts too while the image isn't displayed, or while
+ * A dialog that is closed counts too while `el` isn't displayed, or while
  * `current`, the container in use, is that dialog. A player whose dialog closes
  * then stays in it, out of sight, and is back when the dialog is, instead of
  * moving out onto the page with no image under it.
  */
-export function topLayerPlace(img: Element, current: Element | null = null): TopLayerPlace {
-  const alone = matches(img, IN_TOP_LAYER);
-  const displayed = img.getClientRects().length > 0;
-  for (let node = parentElementOrHost(img); node; node = parentElementOrHost(node)) {
+export function topLayerPlace(el: Element, current: Element | null = null): TopLayerPlace {
+  const childless = el.localName === "img" || el.localName === "video";
+  const alone = childless && matches(el, IN_TOP_LAYER);
+  const displayed = el.getClientRects().length > 0;
+  for (
+    let node = childless ? parentElementOrHost(el) : el;
+    node;
+    node = parentElementOrHost(node)
+  ) {
     // Everything is inside a fullscreen <html> already.
     if (node === document.documentElement) break;
     if (matches(node, IN_TOP_LAYER) || ((!displayed || node === current) && matches(node, SHUT))) {

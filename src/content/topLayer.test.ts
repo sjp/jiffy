@@ -102,6 +102,15 @@ describe("where an image is", () => {
     assert.deepEqual(topLayerPlace(img), { container: null, alone: true });
   });
 
+  test("a video is by itself too, and anything else is the container", () => {
+    const video = add("video");
+    inTopLayer.add(video);
+    assert.deepEqual(topLayerPlace(video), { container: null, alone: true });
+    const dialog = add("dialog");
+    open(dialog);
+    assert.deepEqual(topLayerPlace(dialog), { container: dialog, alone: false });
+  });
+
   test("in a closed dialog only if out of sight, or there already", () => {
     const dialog = add("dialog");
     assert.equal(topLayerPlace(imageIn(dialog, false)).container, dialog);

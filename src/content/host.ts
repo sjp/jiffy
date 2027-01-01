@@ -178,7 +178,7 @@ export interface HostOptions {
   /** Pass `"none"` so the host never intercepts the page's own interaction. */
   pointerEvents?: "none";
   /**
-   * The image this host belongs to. Inside a modal dialog, popover or fullscreen
+   * The image, or other element, this host belongs to. Inside a modal dialog, popover or fullscreen
    * element, the host is attached there. Without one it stays on the page.
    */
   anchor?: Element;
