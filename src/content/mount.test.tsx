@@ -35,7 +35,14 @@ const frames = [
 function mount(frameExport?: FrameExport) {
   const img = document.createElement("img");
   document.body.appendChild(img);
-  const teardown = mountControls(img, createEngine(frames, 200, clock), () => {}, frameExport);
+  const teardown = mountControls(
+    img,
+    createEngine(frames, 200, clock),
+    () => {},
+    frameExport,
+    undefined,
+    () => true, // these tests' clicks stand in for the user's
+  );
   // The bar's host is the last <div> on <html> (createHost attaches absolutely
   // positioned hosts there, out of a positioned <body>'s way).
   const host = Array.from(document.documentElement.children).findLast(

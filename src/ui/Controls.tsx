@@ -79,6 +79,12 @@ export interface ControlsProps {
    */
   frameActions?: FrameActions;
   /**
+   * Whether a click on an export row came from the user; the row does nothing
+   * otherwise. By default, the browser's own word for it (`isTrusted`), which a
+   * script can't forge. A prop because a unit test's clicks are all scripted.
+   */
+  isUserEvent?: (event: Event) => boolean;
+  /**
    * The container being played, for the readout's tooltip. Omitted — e.g. in
    * component tests — means no tooltip.
    */
@@ -112,6 +118,8 @@ function fitMenu(menu: HTMLElement): MenuFit | null {
   const down = menu.scrollHeight > above && below > above;
   return { below: down, maxHeight: Math.max(down ? below : above, 0) };
 }
+
+const isTrusted = (event: Event): boolean => event.isTrusted;
 
 // How long a keyboard change's confirmation ("Speed: 2×") stays up.
 const STATUS_MS = 1500;
@@ -196,6 +204,7 @@ export function Controls({
   onNudge,
   onClose,
   frameActions,
+  isUserEvent = isTrusted,
   format,
 }: ControlsProps) {
   const { playing, frameCount } = useEngineSelector(engine, selectBar, sameBar);
@@ -299,10 +308,17 @@ export function Controls({
   // clipboard write starts inside this click, while its user activation is
   // still live (see content/exportFrame). The bar doesn't re-render per frame,
   // so the frame on screen is read from the engine when the row is picked.
-  const runAction = (action: (index: number) => void) => (): void => {
-    action(engine.state.index);
-    closeMenu();
-  };
+  //
+  // Only for a real click or key press: an export writes to the user's clipboard
+  // or disk, and may hold pixels the page isn't allowed to read, so a script
+  // must not be able to set one off.
+  const runAction =
+    (action: (index: number) => void) =>
+    (event: MouseEvent): void => {
+      if (!isUserEvent(event)) return;
+      action(engine.state.index);
+      closeMenu();
+    };
   const menuActions: MenuAction[] = [
     ...(frameActions
       ? [

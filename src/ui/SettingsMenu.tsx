@@ -36,8 +36,8 @@ export interface MenuAction {
   icon?: VNode;
   /** Its keyboard shortcut outside the menu, for `aria-keyshortcuts`. */
   shortcuts?: string;
-  /** Perform the action. */
-  run: () => void;
+  /** Perform the action, for the click that picked the row. */
+  run: (event: MouseEvent) => void;
 }
 
 export interface SettingsMenuProps {
@@ -246,7 +246,7 @@ export function SettingsMenu({
           role="menuitem"
           tabIndex={roving(config.length + i)}
           aria-keyshortcuts={action.shortcuts}
-          onClick={() => action.run()}
+          onClick={(event) => action.run(event)}
         >
           <span class="menu-check">{action.icon}</span>
           <span class="menu-label">{action.label}</span>

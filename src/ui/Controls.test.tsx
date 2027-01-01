@@ -315,26 +315,32 @@ describe("the controls bar drives the engine", () => {
   // frame that's on screen at the moment they're picked.
   test("copy and save act on the frame on screen", async () => {
     const exported: Array<[string, number]> = [];
-    const rerender = async (withExport: boolean): Promise<void> => {
+    const rerender = async (isUserEvent?: () => boolean): Promise<void> => {
       await act(() => {
         render(
           <Controls
             engine={engine}
-            frameActions={
-              withExport
-                ? {
-                    copy: (i) => exported.push(["copy", i]),
-                    save: (i) => exported.push(["save", i]),
-                  }
-                : undefined
-            }
+            frameActions={{
+              copy: (i) => exported.push(["copy", i]),
+              save: (i) => exported.push(["save", i]),
+            }}
+            isUserEvent={isUserEvent}
           />,
           container,
         );
       });
     };
 
-    await rerender(true);
+    // A scripted click is untrusted, and by default does nothing at all.
+    await rerender();
+    await act(() => cog.click());
+    await act(() => rowLabelled("Copy frame")!.click());
+    await act(() => rowLabelled("Save frame…")!.click());
+    assert.deepEqual(exported, [], "a scripted click exports nothing");
+    assert.equal(cog.getAttribute("aria-expanded"), "true", "and leaves the menu as it was");
+    await act(() => cog.click());
+
+    await rerender(() => true); // stand in for the user's clicks
     await act(() => engine.seekToIndex(2));
 
     await act(() => cog.click());

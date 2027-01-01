@@ -135,6 +135,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   all sites turned on, Jiffy can play images from other sites that the page
   isn't allowed to read, and the download link it made for a saved frame was
   visible to the page's scripts, which could fetch the frame through it.
+- **Copy frame** and **Save frame…** only answer to a real click, tap or key
+  press. A script on the page could press them itself, to overwrite the
+  clipboard or start a download.
 - With access to all sites turned on, a public page can no longer get Jiffy to
   fetch an image from your local network or this computer by writing the
   address in a less obvious form. Addresses with a trailing dot

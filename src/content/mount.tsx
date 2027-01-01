@@ -48,7 +48,8 @@ function viewportSize(): { width: number; height: number } {
  * `frameExport` is what the menu's copy/save rows drive; the outcome is
  * reported here, next to the bar, because the export itself has no UI of its
  * own (a copy is invisible, and a download may or may not raise browser chrome).
- * `format` names the container for the readout's tooltip.
+ * `format` names the container for the readout's tooltip. `isUserEvent` is for
+ * unit tests, whose clicks are all scripted (see ControlsProps).
  */
 export function mountControls(
   img: HTMLImageElement,
@@ -56,6 +57,7 @@ export function mountControls(
   onClose: () => void,
   frameExport?: FrameExport,
   format?: ImageFormat,
+  isUserEvent?: (event: Event) => boolean,
 ): () => void {
   // Open, unlike the overlay's: the bar holds no data the page can't already
   // read off the screen, and Preact wants ordinary DOM access to it.
@@ -253,6 +255,7 @@ export function mountControls(
       onNudge={nudge}
       onClose={onClose}
       frameActions={frameActions}
+      isUserEvent={isUserEvent}
       format={format}
     />,
     mountPoint,
