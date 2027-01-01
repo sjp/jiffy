@@ -807,6 +807,31 @@ async function pressControl(page: Page, label: string): Promise<boolean> {
   return true;
 }
 
+interface AxNode {
+  role: string;
+  name: string;
+  /** States such as `checked` and `focused`, by name; only those the browser gives. */
+  states: Record<string, unknown>;
+}
+
+/**
+ * `node` and what is under it as the browser describes it to assistive tech, less
+ * what it leaves out of that.
+ */
+async function axNodes(page: Page, node: DomNode): Promise<AxNode[]> {
+  const session = await devtools(page);
+  const { nodes } = await session.send("Accessibility.queryAXTree", {
+    backendNodeId: node.backendNodeId,
+  });
+  return nodes
+    .filter((ax) => !ax.ignored)
+    .map((ax) => ({
+      role: String(ax.role?.value),
+      name: String(ax.name?.value ?? ""),
+      states: Object.fromEntries((ax.properties ?? []).map((p) => [p.name, p.value.value])),
+    }));
+}
+
 /** Focus the first control for which `matches` holds, so real key presses go to it. */
 async function focusControl(page: Page, matches: (node: DomNode) => boolean): Promise<void> {
   const control = await findControl(page, matches);
@@ -1511,6 +1536,37 @@ describe("Space on the player bar", () => {
   });
   test("the page logged no uncaught errors", () => {
     expect(seen.pageErrors).toEqual([]);
+  });
+});
+
+// What a screen reader is told, as far as the browser's side of it goes.
+describe("the accessibility tree", () => {
+  let page: Page;
+  const bar = async (): Promise<AxNode[]> => axNodes(page, (await findControl(page, isBar))!);
+
+  beforeAll(async () => {
+    const url = `http://127.0.0.1:${port}/?accessibility`;
+    page = await chrome!.newPage();
+    await page.goto(url, { waitUntil: "load" });
+    await pick(worker, page, url, "#local");
+    // The GIF plays through once, which is over too soon to check on. Loop it.
+    await focusBar(page);
+    await page.keyboard.press("l");
+  });
+  afterAll(() => page?.close());
+
+  test("says whether it is playing by the play button's name alone", async () => {
+    const button = async (name: string): Promise<AxNode | undefined> =>
+      (await bar()).find((ax) => ax.role === "button" && ax.name === name);
+    const play = await button("Play");
+    expect(play).toBeDefined();
+    expect(play!.states).not.toHaveProperty("pressed");
+    await pressControl(page, "Play");
+    await expect.poll(() => button("Pause")).toBeDefined();
+    expect((await button("Pause"))!.states).not.toHaveProperty("pressed");
+    expect(await button("Play")).toBeUndefined();
+    await pressControl(page, "Pause");
+    await expect.poll(() => button("Play")).toBeDefined();
   });
 });
 

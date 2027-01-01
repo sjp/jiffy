@@ -455,11 +455,12 @@ export function Controls({
         <StepBackIcon />
       </button>
 
+      {/* The label alone says the state. With `aria-pressed` as well it would read
+          "Pause, pressed" while playing, which sounds paused. */}
       <button
         type="button"
         class="icon"
         aria-label={playing ? "Pause" : "Play"}
-        aria-pressed={playing}
         aria-keyshortcuts="Space"
         disabled={!steppable}
         onClick={() => engine.toggle()}

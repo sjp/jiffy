@@ -518,8 +518,9 @@ test("only the clock re-renders per frame", async () => {
 
   // What the bar does draw still updates: the play button follows `playing`.
   await act(() => engine.play());
-  const playButton = perFrame.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
-  assert.equal(playButton.getAttribute("aria-label"), "Pause", "the play button follows playing");
+  const playButton = perFrame.querySelector<HTMLButtonElement>('button[aria-label="Pause"]')!;
+  assert.ok(playButton, "the play button follows playing");
+  assert.equal(playButton.hasAttribute("aria-pressed"), false, "its label alone says the state");
   await act(() => engine.pause());
   assert.equal(playButton.getAttribute("aria-label"), "Play");
 
