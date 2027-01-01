@@ -10,6 +10,10 @@
 // expansion: one byte per pixel plus a 1 KB palette, a quarter of the RGBA
 // cost, and it's what the LZW decode produces anyway. Expanding it back to RGBA
 // happens per patch draw during playback (see frameSource's drawIndexed).
+//
+// A GIF too long for that, but not for its compressed bytes, is kept as the file
+// it came in, and each patch draw decompresses its frame again. That makes playing
+// it slower, so it is only for a GIF that would otherwise be refused.
 
 import { isAnimatedAvif } from "./avifBrand";
 import { decodeApng, isAnimatedPng } from "./decodeApng";
@@ -22,12 +26,14 @@ import {
   DISPOSE_NONE,
   DISPOSE_PREVIOUS,
   type Dispose,
+  type FramePatch,
   type FrameStep,
   type StepShape,
 } from "./frameSource";
 import { decodeGifImage, parseGif, type GifColorTable, type GifImage } from "./gif";
 import {
   assertDecodeBudget,
+  MAX_DECODE_BYTES,
   NotAnimatedError,
   normalizeDelay,
   type DecodeResult,
@@ -112,14 +118,22 @@ function rgbaPalette(
   return palette;
 }
 
-/** Decompress one GIF image into the frame source's replayable step. */
-function toStep(bytes: Uint8Array, image: GifImage, palettes: Map<string, Uint32Array>): FrameStep {
+/**
+ * Turn one GIF image into the frame source's replayable step: decompressed, or
+ * with `compressed` as a reference to its data in `bytes`.
+ */
+function toStep(
+  bytes: Uint8Array,
+  image: GifImage,
+  palettes: Map<string, Uint32Array>,
+  compressed: boolean,
+): FrameStep {
+  const palette = rgbaPalette(bytes, image.colorTable, image.transparentIndex ?? -1, palettes);
+  const patch: FramePatch = compressed
+    ? { kind: "lzw", file: bytes, image, palette }
+    : { kind: "indexed", pixels: decodeGifImage(bytes, image), palette };
   return {
-    patch: {
-      kind: "indexed",
-      pixels: decodeGifImage(bytes, image),
-      palette: rgbaPalette(bytes, image.colorTable, image.transparentIndex ?? -1, palettes),
-    },
+    patch,
     x: image.left,
     y: image.top,
     width: image.width,
@@ -145,7 +159,50 @@ export function gifPeakBytes(width: number, height: number, frames: readonly Ste
 }
 
 /**
- * Decode GIF bytes into a frame timeline + a frame source, plus total duration.
+ * The largest patch, in pixels, that playback may decompress each time it draws
+ * it: a 4K frame. Decompressing takes time in proportion, on the page's own
+ * thread, and a seek draws up to KEYFRAME_INTERVAL - 1 patches in one go. Beyond
+ * this, one seek could freeze the page for seconds.
+ */
+const MAX_COMPRESSED_PATCH_PIXELS = 3840 * 2160;
+
+/**
+ * `gifPeakBytes` for the same GIF kept compressed, from a file of `fileBytes`.
+ * The file is counted twice: while a worker decodes, the page still has the copy
+ * it sent, in case it has to decode the GIF itself. On top of `nonPatchBytes`
+ * there is the buffer patches are decompressed into, as big as the largest.
+ */
+export function compressedGifPeakBytes(
+  fileBytes: number,
+  width: number,
+  height: number,
+  frames: readonly StepShape[],
+): number {
+  let largest = 0;
+  for (const frame of frames) largest = Math.max(largest, frame.width * frame.height);
+  return 2 * fileBytes + largest + nonPatchBytes(width, height, frames);
+}
+
+/**
+ * Whether to keep a GIF's frames compressed: only if they don't fit in `limit`
+ * bytes decompressed, do fit compressed, and are quick enough to decompress.
+ */
+function keepCompressed(
+  fileBytes: number,
+  width: number,
+  height: number,
+  frames: readonly StepShape[],
+  limit: number,
+): boolean {
+  return (
+    gifPeakBytes(width, height, frames) > limit &&
+    compressedGifPeakBytes(fileBytes, width, height, frames) <= limit &&
+    frames.every((frame) => frame.width * frame.height <= MAX_COMPRESSED_PATCH_PIXELS)
+  );
+}
+
+/**
+ * Decode an animated image into a frame timeline + a frame source, plus total duration.
  *
  * Time convention: `frames[i].time` is the cumulative ms at which frame `i`
  * **ends** (end-of-frame), so `duration` equals the final frame's `time`.
@@ -162,6 +219,18 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
   // image at all). Throw a typed error rather than letting the GIF parser fail opaquely
   // on non-GIF bytes, so the content script can surface "Not an animated image".
   if (!isGif(bytes)) throw new NotAnimatedError();
+  return decodeGif(bytes, signal);
+}
+
+/**
+ * `decode` for bytes known to be a GIF. `limit` is the memory it may take, there
+ * so tests don't need a GIF that fills the machine's.
+ */
+export async function decodeGif(
+  bytes: ArrayBuffer,
+  signal?: AbortSignal,
+  limit = MAX_DECODE_BYTES,
+): Promise<DecodeResult> {
   const data = new Uint8Array(bytes);
   const gif = parseGif(data);
   const { width, height } = gif;
@@ -172,24 +241,20 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
   // frame at the full logical screen instead over-estimates by orders of
   // magnitude for the common GIF, which is small patches over a static
   // background, and refused images that fit.
-  assertDecodeBudget(
-    gifPeakBytes(
-      width,
-      height,
-      gif.images.map((image) => ({
-        width: image.width,
-        height: image.height,
-        dispose: toDispose(image.disposal),
-      })),
-    ),
-  );
+  const shapes = gif.images.map((image): StepShape => ({
+    width: image.width,
+    height: image.height,
+    dispose: toDispose(image.disposal),
+  }));
+  const compressed = keepCompressed(data.byteLength, width, height, shapes, limit);
+  if (!compressed) assertDecodeBudget(gifPeakBytes(width, height, shapes), limit);
 
   const palettes = new Map<string, Uint32Array>();
   const steps: FrameStep[] = [];
   const frames: Frame[] = [];
   let elapsed = 0;
   for (const image of gif.images) {
-    steps.push(toStep(data, image, palettes));
+    steps.push(toStep(data, image, palettes, compressed));
     // `delay` is absent on frames with no Graphic Control Extension (every
     // GIF87a frame, and GIF89a frames needing neither transparency nor a
     // delay); normalizeDelay resolves that to the browser's 100 ms rather than
@@ -199,6 +264,8 @@ export async function decode(bytes: ArrayBuffer, signal?: AbortSignal): Promise<
     frames.push({ time: elapsed, delay });
   }
 
+  // This draws every frame once, so a compressed one is decompressed here too: how
+  // damaged data comes out is settled now, and playback gets the same pixels.
   const source = await createFrameSource({ width, height, steps, signal });
   return { format: "GIF", frames, source, duration: elapsed, repeat: gif.repeat };
 }

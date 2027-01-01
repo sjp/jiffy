@@ -15,8 +15,9 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
-import { gifFile } from "../test/gifEncoder.ts";
+import { gifFile, rng, type TestFrame } from "../test/gifEncoder.ts";
 import { GIF, gifBytes } from "../test/gifFixture.ts";
+import { parseGif } from "./gif.ts";
 import {
   assertDecodeBudget,
   computeMaxDecodeBytes,
@@ -31,9 +32,9 @@ import {
 
 installFakeCanvas();
 
-const { decode, gifPeakBytes } = await import("./decode.ts");
+const { compressedGifPeakBytes, decode, decodeGif, gifPeakBytes } = await import("./decode.ts");
 const { NotAnimatedError } = await import("./types.ts");
-const { DISPOSE_NONE, DISPOSE_PREVIOUS } = await import("./frameSource.ts");
+const { DISPOSE_BACKGROUND, DISPOSE_NONE, DISPOSE_PREVIOUS } = await import("./frameSource.ts");
 type StepShape = import("./frameSource.ts").StepShape;
 
 const black: [number, number, number, number] = [0, 0, 0, 255];
@@ -484,6 +485,142 @@ test("revert snapshots are costed", () => {
     3 * 100 * 100 * 4,
     "revert snapshots are costed",
   );
+});
+
+/** What the GIF in `bytes` costs to play, its frames kept decompressed or compressed. */
+const peaksOf = (bytes: Uint8Array) => {
+  const { width, height, images } = parseGif(bytes);
+  const shapes = images.map((image): StepShape => ({
+    width: image.width,
+    height: image.height,
+    dispose:
+      image.disposal === 2
+        ? DISPOSE_BACKGROUND
+        : image.disposal === 3
+          ? DISPOSE_PREVIOUS
+          : DISPOSE_NONE,
+  }));
+  return {
+    decompressed: gifPeakBytes(width, height, shapes),
+    compressed: compressedGifPeakBytes(bytes.byteLength, width, height, shapes),
+  };
+};
+
+// Compressed, a GIF costs the file, twice while a worker has it, and a buffer for
+// one patch, in place of every patch's pixels.
+test("a compressed GIF is costed by its file", () => {
+  const rects = [30, 20].map((width): StepShape => ({ width, height: 10, dispose: DISPOSE_NONE }));
+  assert.equal(
+    compressedGifPeakBytes(1234, 30, 10, rects),
+    2 * 1234 + 30 * 10 + (gifPeakBytes(30, 10, rects) - 50 * 10),
+  );
+});
+
+test("a GIF is kept compressed only when it wouldn't fit otherwise", async () => {
+  const frames = Array.from({ length: 20 }, (_, i): TestFrame => ({
+    width: 40,
+    height: 30,
+    pixels: new Uint8Array(40 * 30).fill(i % 4),
+    minCodeSize: 2,
+  }));
+  const bytes = gifFile({ width: 40, height: 30, frames });
+  const { decompressed, compressed } = peaksOf(bytes);
+  assert.ok(compressed < decompressed, "compressing saves something here");
+
+  const kinds = async (limit: number) => {
+    const { source } = await decodeGif(bytes.slice().buffer, undefined, limit);
+    return new Set(source.detach!().steps.map((step) => step.patch?.kind));
+  };
+  assert.deepEqual(await kinds(decompressed), new Set(["indexed"]), "one that just fits");
+  assert.deepEqual(await kinds(decompressed - 1), new Set(["lzw"]), "one that just doesn't");
+  assert.deepEqual(await kinds(compressed), new Set(["lzw"]), "one that only just fits so");
+  await assert.rejects(
+    () => kinds(compressed - 1),
+    (err: unknown) => err instanceof DecodeBudgetError && err.bytes === decompressed,
+    "one that fits neither way is refused",
+  );
+});
+
+// 30 frames of 4000×4000 fit compressed, as they are all but empty, but drawing
+// 15 of them for one seek would hold up the page for seconds.
+test("a GIF too slow to decompress while it plays is refused", async () => {
+  const shapes = Array.from({ length: 30 }, (): StepShape => ({
+    width: 4000,
+    height: 4000,
+    dispose: DISPOSE_NONE,
+  }));
+  assert.ok(compressedGifPeakBytes(1000, 4000, 4000, shapes) < DEFAULT_MAX_DECODE_BYTES);
+  await assert.rejects(
+    () => decodeGif(gifOf(4000, 30, 4000, 4000), undefined, DEFAULT_MAX_DECODE_BYTES),
+    (err: unknown) => err instanceof DecodeBudgetError,
+  );
+});
+
+// The same file kept both ways has to play alike: every disposal method,
+// transparency, interlacing, local tables and partial frames, and files that are
+// damaged or cut short, in every order playback asks for frames.
+test("a compressed GIF shows the same pixels as a decompressed one", async () => {
+  const random = rng(7);
+  const below = (n: number) => Math.floor(random() * n);
+  const table = (entries: number) => Array.from({ length: entries * 3 }, () => below(256));
+  const WIDTH = 48;
+  const HEIGHT = 36;
+  const COUNT = 36;
+
+  for (let trial = 0; trial < 12; trial++) {
+    const frames = Array.from({ length: COUNT }, (_, i): TestFrame => {
+      const whole = i === 0 || random() < 0.6;
+      const left = whole ? 0 : below(WIDTH - 1);
+      const top = whole ? 0 : below(HEIGHT - 1);
+      const width = whole ? WIDTH : 1 + below(WIDTH - left + 4); // some reach past the edge
+      const height = whole ? HEIGHT : 1 + below(HEIGHT - top + 4);
+      let index = 0;
+      const pixels = Uint8Array.from({ length: width * height }, () => {
+        if (random() < 0.03) index = below(8);
+        return index;
+      });
+      return {
+        left,
+        top,
+        width,
+        height,
+        pixels,
+        minCodeSize: 3,
+        interlaced: random() < 0.3,
+        ...(random() < 0.3 ? { localTable: table(8) } : {}),
+        gce: {
+          delay: 5,
+          disposal: below(4),
+          ...(random() < 0.6 ? { transparentIndex: below(8) } : {}),
+        },
+        lzw: random() < 0.1 ? { stopAfter: below(width * height) } : {},
+      };
+    });
+    let bytes = gifFile({ width: WIDTH, height: HEIGHT, globalTable: table(8), frames });
+    // Overwrite a few bytes of the second half, or cut the file off inside it.
+    const half = bytes.length >> 1;
+    if (trial % 3 === 1) {
+      for (let i = 0; i < 20; i++) bytes[half + below(half)] = below(256);
+    } else if (trial % 3 === 2) {
+      bytes = bytes.slice(0, half + below(half));
+    }
+
+    const plain = await decodeGif(bytes.slice().buffer, undefined, Infinity);
+    const lzw = await decodeGif(bytes.slice().buffer, undefined, peaksOf(bytes).decompressed - 1);
+    assert.deepEqual(lzw.frames, plain.frames, `trial ${trial}: timeline`);
+    const count = plain.frames.length;
+    const order = [
+      ...Array.from({ length: count }, (_, i) => i),
+      ...Array.from({ length: count }, (_, i) => count - 1 - i),
+      ...Array.from({ length: 30 }, () => below(count)),
+    ];
+    for (const i of order) {
+      const [actual, wanted] = [await copyFrame(lzw.source, i), await copyFrame(plain.source, i)];
+      assert.deepEqual(actual.data, wanted.data, `trial ${trial}: frame ${i}`);
+    }
+    assert.equal(lzw.source.detach!().steps[0]!.patch?.kind, "lzw", `trial ${trial}: compressed`);
+    plain.source.close();
+  }
 });
 
 // The player's frame cache and its canvases are full-size whatever the frames

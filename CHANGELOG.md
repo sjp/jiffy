@@ -72,6 +72,11 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   every GIF takes less memory while it loads. Each frame is now decoded on its
   own, straight into the compact form the player keeps, instead of the whole
   file first being expanded into a temporary copy several times bigger.
+- Long, high-resolution GIFs that are small files, such as a screen recording of
+  a minute or two, open instead of being refused as too large to play. When a
+  GIF's decoded frames wouldn't fit in memory, they are now kept compressed and
+  decoded as they are shown, if that fits. These take longer to seek in, and to
+  play backwards, than other GIFs, which play as before.
 - GIF frames are turned into pixels faster, both while an animation loads and
   each time a frame is redrawn during playback. Each pixel's colour is now
   looked up and written in one step instead of four, and a frame the same size
