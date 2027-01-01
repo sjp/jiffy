@@ -16,6 +16,18 @@ browser.runtime.onMessage.addListener((message, sender) => {
   return undefined;
 });
 
+/**
+ * How often to show the browser that a fetch is still going. Both browsers stop
+ * a background that has been idle for 30 s, and neither counts an open port, or
+ * a fetch waiting for data, as activity, so a slow download would be cut off. An
+ * extension API call resets that timer in both. Posting on the port wouldn't be
+ * enough: Firefox counts only the messages the background receives, not those it
+ * sends.
+ *
+ * Well inside the 30 s, and long enough that most fetches finish without one.
+ */
+const KEEP_ALIVE_MS = 10_000;
+
 // One port per image fetch. A port rather than a `sendMessage` reply because the
 // bytes arrive in chunks (see ./messages) and because disconnecting it — which
 // is what the loading toast's ✕ does — aborts the download for real instead of
@@ -36,7 +48,15 @@ browser.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((message) => {
     if (started || !isFetchGifRequest(message)) return; // one fetch per port
     started = true;
-    void streamFetchGif(message.url, post, { page: port.sender, signal: cancel.signal });
+    // Runs only as long as the fetch, which gives up by itself when no data
+    // comes, so a dead server can't keep the background alive for good.
+    const keepAlive = setInterval(() => {
+      // Any call would do; this one needs no permission and changes nothing.
+      void browser.runtime.getPlatformInfo().catch(() => {});
+    }, KEEP_ALIVE_MS);
+    void streamFetchGif(message.url, post, { page: port.sender, signal: cancel.signal }).finally(
+      () => clearInterval(keepAlive),
+    );
   });
 });
 

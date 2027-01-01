@@ -10,7 +10,7 @@
 // installed first and background.ts is imported dynamically below.
 import assert from "node:assert/strict";
 
-import { describe, test } from "vitest";
+import { describe, test, vi } from "vitest";
 
 import { FETCH_PORT } from "./messages.ts";
 import type { FetchGifEvent } from "./messages.ts";
@@ -30,6 +30,8 @@ const onConnectListeners: ConnectListener[] = [];
 const sent: Array<[number, unknown]> = [];
 /** Set to reject the next sendMessage, as a frame that went away does. */
 let sendFails = false;
+/** How many times the module called an extension API just to stay alive. */
+let keepAlives = 0;
 
 /** The half of a `runtime.Port` the background sees, plus test-side drivers. */
 class FakePort {
@@ -74,6 +76,10 @@ class FakePort {
   runtime: {
     onMessage: { addListener: (fn: MessageListener) => onMessageListeners.push(fn) },
     onConnect: { addListener: (fn: ConnectListener) => onConnectListeners.push(fn) },
+    getPlatformInfo: () => {
+      keepAlives++;
+      return Promise.resolve({});
+    },
   },
   tabs: {
     sendMessage: (tabId: number, message: unknown) => {
@@ -291,4 +297,57 @@ test("a port that dies mid-transfer stops the transfer", async () => {
   await flush();
   assert.equal(signal.aborted, true, "a throwing postMessage aborts the fetch");
   releaseFetch = undefined;
+});
+
+// Both browsers stop a background that has been idle for 30 s, and waiting on a
+// fetch counts as idle. Extension API calls are what resets that.
+describe("the background is kept alive while a fetch is pending", () => {
+  const start = async (run: (port: FakePort) => Promise<void>) => {
+    vi.useFakeTimers();
+    releaseFetch = () => {};
+    keepAlives = 0;
+    try {
+      const port = new FakePort(FETCH_PORT, { url: "http://example.com/page.html" });
+      onConnect(port);
+      assert.equal(vi.getTimerCount(), 0, "nothing runs until something is asked for");
+      port.send({ type: "FETCH_GIF", url: "http://example.com/slow.gif" });
+      await run(port);
+      assert.equal(vi.getTimerCount(), 0, "no timer is left running");
+      const before = keepAlives;
+      await vi.advanceTimersByTimeAsync(120_000);
+      assert.equal(keepAlives, before, "and the background may go idle again");
+    } finally {
+      releaseFetch = undefined;
+      vi.useRealTimers();
+    }
+  };
+
+  test("until it finishes", () =>
+    start(async (port) => {
+      await vi.advanceTimersByTimeAsync(25_000);
+      assert.equal(keepAlives, 2, "well inside every 30 s");
+      assert.equal(port.posted.length, 0, "without bothering the page");
+      releaseFetch!();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepEqual(
+        port.posted.map((e) => e.type),
+        ["FETCH_CHUNK", "FETCH_DONE"],
+      );
+    }));
+
+  test("until the page hangs up", () =>
+    start(async (port) => {
+      await vi.advanceTimersByTimeAsync(15_000);
+      port.disconnect();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepEqual(port.posted, []);
+    }));
+
+  test("but not past the point where the server is given up on", () =>
+    start(async (port) => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      assert.deepEqual(port.posted, [
+        { type: "FETCH_ERROR", error: "Fetch timed out: no data for 60 seconds" },
+      ]);
+    }));
 });
