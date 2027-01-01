@@ -188,6 +188,10 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - A GIF that declares a size smaller than its first frame, often 0×0 or 1×1,
   plays at the size the browser shows it. It used to fail with "Couldn't load
   this image", or play cropped and stretched.
+- An APNG with a frame that reaches past the picture's edges, which the format
+  forbids, plays only the frames before it, as in Chrome. If there is just one,
+  it reports "Not an animated image". Such a frame could take far more memory
+  than Jiffy allows for an image.
 - Messages, the pick outline and **Save frame…** work on pages without a
   `<body>`, such as frameset pages. There, messages and the outline used to
   stay invisible, and on a page with no `<body>` at all they failed with an

@@ -19,6 +19,7 @@ import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 installFakeCanvas();
 
 const { isAnimatedPng, decodeApng } = await import("./decodeApng.ts");
+const { NotAnimatedError } = await import("./types.ts");
 
 // ---- byte-array helpers ---------------------------------------------------
 
@@ -399,6 +400,82 @@ test("truncated and malformed files keep the frames they have", async () => {
   const empty = await decodeApng(toBuffer(emptyFrame));
   assert.equal(empty.frames.length, 2, "an fcTL with no frame data adds no frame");
   empty.source.close();
+});
+
+// PNG forbids a frame that reaches past the canvas. Chromium plays the frames
+// before the first such frame and nothing from it on, so neither must this.
+describe("a frame that doesn't fit the canvas", () => {
+  const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+  const chunk = (type: string, data: number[]) => [
+    ...u32(data.length),
+    ...Array.from(type, (c) => c.charCodeAt(0)),
+    ...data,
+    ...u32(0), // CRC (fake)
+  ];
+  type Rect = [x: number, y: number, width: number, height: number];
+  /** A 2×2 APNG of `rects`, frame i shown for (i + 1) × 100ms. */
+  const apngOf = (rects: Rect[], { still = false } = {}): ArrayBuffer => {
+    const bytes = [
+      ...PNG_SIG,
+      ...chunk("IHDR", [...u32(2), ...u32(2), 8, 6, 0, 0, 0]),
+      ...chunk("acTL", [...u32(rects.length), ...u32(0)]),
+      // A picture for viewers that don't animate, which isn't one of the frames.
+      ...(still ? chunk("IDAT", [0]) : []),
+    ];
+    for (const [i, [x, y, width, height]] of rects.entries()) {
+      const place = [...u32(width), ...u32(height), ...u32(x), ...u32(y)];
+      bytes.push(...chunk("fcTL", [...u32(0), ...place, 0, i + 1, 0, 10, 0, 0]));
+      bytes.push(...(i === 0 && !still ? chunk("IDAT", [0]) : chunk("fdAT", [...u32(0), 0])));
+    }
+    return Uint8Array.from([...bytes, ...chunk("IEND", [])]).buffer;
+  };
+  const whole: Rect = [0, 0, 2, 2];
+  const misfits: [name: string, rect: Rect][] = [
+    ["too wide", [0, 0, 3, 2]],
+    ["too tall", [0, 0, 2, 3]],
+    ["pushed out sideways", [1, 0, 2, 2]],
+    ["pushed out downwards", [0, 1, 2, 2]],
+    ["claiming a huge size", [0, 0, 60000, 60000]],
+    ["with an offset that would wrap round", [0xffffffff, 0, 2, 2]],
+  ];
+
+  test.for(misfits)("%s ends the animation before it", async ([, rect]) => {
+    const { frames, source, duration } = await decodeApng(apngOf([whole, whole, rect, whole]));
+    assert.deepEqual(
+      frames.map((f) => f.delay),
+      [100, 200],
+      "the frames before it play, and none after",
+    );
+    assert.equal(source.frameCount, 2, "the source has the same frames");
+    assert.equal(duration, 300, "the duration is theirs");
+    source.close();
+  });
+
+  test("a frame that reaches the edges fits", async () => {
+    const { frames, source } = await decodeApng(apngOf([whole, [1, 1, 1, 1], whole]));
+    assert.equal(frames.length, 3, "every frame is kept");
+    source.close();
+  });
+
+  test("with one frame left, the image isn't animated", async () => {
+    for (const still of [false, true]) {
+      await assert.rejects(
+        () => decodeApng(apngOf([whole, [1, 1, 2, 2], whole], { still })),
+        (err: unknown) => err instanceof NotAnimatedError,
+        "the page shows a still picture",
+      );
+    }
+  });
+
+  test("with no frame left, the decode fails", async () => {
+    for (const still of [false, true]) {
+      await assert.rejects(
+        () => decodeApng(apngOf([[0, 0, 3, 3], whole, whole], { still })),
+        /^Error: decodeApng: no animation frames/,
+        "there is nothing to play",
+      );
+    }
+  });
 });
 
 test("a pre-aborted signal cancels the decode", async () => {

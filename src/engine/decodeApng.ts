@@ -41,7 +41,13 @@ import {
   type Dispose,
   type FrameStep,
 } from "./frameSource";
-import { assertDecodeBudget, normalizeDelay, type DecodeResult, type Frame } from "./types";
+import {
+  assertDecodeBudget,
+  NotAnimatedError,
+  normalizeDelay,
+  type DecodeResult,
+  type Frame,
+} from "./types";
 
 const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -150,6 +156,8 @@ function parseApng(buf: ArrayBuffer): {
   // True once we've seen a fcTL before the first IDAT — means IDAT is frame 0.
   let fcTLBeforeIdat = false;
   let idatSeen = false;
+  // True once an fcTL has placed a frame partly or wholly outside the canvas.
+  let misfit = false;
 
   // A frame is only kept once it has pixel data: an fcTL with nothing after it
   // would become a PNG with an empty IDAT, which no browser can decode.
@@ -198,12 +206,24 @@ function parseApng(buf: ArrayBuffer): {
       const dv = new DataView(buf, dataOff, dataLen);
       const delayNum = dv.getUint16(20, false);
       const delayDen = dv.getUint16(22, false);
+      const width = dv.getUint32(4, false);
+      const height = dv.getUint32(8, false);
+      const x = dv.getUint32(12, false);
+      const y = dv.getUint32(16, false);
+      // PNG forbids a frame that reaches past the canvas, and Chromium ends the
+      // animation at one: the frames before it play, whatever comes after. Ending
+      // it here also means a few bytes of file can't have `createImageBitmap`
+      // decode a frame of any size they like, which the budget wouldn't know of.
+      if (x + width > canvasWidth || y + height > canvasHeight) {
+        misfit = true;
+        break;
+      }
       if (!idatSeen) fcTLBeforeIdat = true;
       pendingFcTL = {
-        width: dv.getUint32(4, false),
-        height: dv.getUint32(8, false),
-        x: dv.getUint32(12, false),
-        y: dv.getUint32(16, false),
+        width,
+        height,
+        x,
+        y,
         delayMs: Math.round((delayNum / (delayDen || 100)) * 1000),
         disposeOp: dv.getUint8(24),
         blendOp: dv.getUint8(25),
@@ -226,12 +246,14 @@ function parseApng(buf: ArrayBuffer): {
     }
   }
   // Whether the loop reached IEND or a truncated file ran out first, the last
-  // frame is still pending.
+  // frame is still pending. (One that stopped at a misfit has none.)
   finishFrame();
 
   if (!ihdrData) throw new Error("decodeApng: missing IHDR chunk");
   if (!canvasWidth || !canvasHeight) throw new Error("decodeApng: zero canvas dimensions");
   if (frames.length === 0) throw new Error("decodeApng: no animation frames found");
+  // With a single frame ahead of the misfit, the page shows a still picture.
+  if (misfit && frames.length === 1) throw new NotAnimatedError();
 
   return {
     canvasWidth,
