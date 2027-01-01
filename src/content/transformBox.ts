@@ -266,8 +266,8 @@ export function accumulatedTransform(el: Element, top: Element | null = null): L
 }
 
 /** A `getComputedStyle` length, or 0 for the ones jsdom/UA leave blank. */
-function px(value: string): number {
-  const n = Number.parseFloat(value);
+export function px(value: string | undefined): number {
+  const n = Number.parseFloat(value ?? "");
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -359,7 +359,7 @@ export function invert(m: Linear2D): Linear2D | null {
 }
 
 /** A matrix's effect on a point, or on the distance between two. */
-function apply(m: Linear2D, x: number, y: number): { x: number; y: number } {
+export function apply(m: Linear2D, x: number, y: number): { x: number; y: number } {
   return { x: m.a * x + m.c * y, y: m.b * x + m.d * y };
 }
 
@@ -368,7 +368,7 @@ function apply(m: Linear2D, x: number, y: number): { x: number; y: number } {
  * side, which a right-to-left scroller has on its left. Those are whole pixels,
  * so without a scrollbar the exact border width is used instead.
  */
-function paddingEdge(client: number, border: string): number {
+export function paddingEdge(client: number, border: string): number {
   return Math.abs(client - px(border)) < 1 ? px(border) : client;
 }
 

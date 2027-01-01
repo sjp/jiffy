@@ -94,6 +94,10 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   player is up, such as a filter that goes away when the pointer is over the
   image's card, are followed too. A mask or filter that refers to an SVG element
   in the page (`url(#…)`) is still left out.
+- An image that is partly cut off by what it is in, such as a carousel, a
+  scrolling pane or a round card, is cut off the same way while it plays. The
+  player used to spill out over whatever was beside it, and stayed in full view
+  when the image was scrolled out of its pane.
 - The player slides along with a carousel that moves in a transition, instead of
   waiting where it was and jumping to the end. It also follows a pane that
   scrolls inside a web component.

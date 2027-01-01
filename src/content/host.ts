@@ -43,6 +43,7 @@
 // listeners too. The toast and the pick highlight hold nothing of the kind and
 // stay open.
 import { topLayerPlace } from "./topLayer";
+import { px } from "./transformBox";
 
 // `contain` values that make an element a containing block, and the
 // `will-change` values that promise one of the properties that would.
@@ -58,27 +59,19 @@ const CONTAINING_WILL_CHANGE = new Set([
 ]);
 
 /** The keywords in a space- or comma-separated computed value. */
-function keywords(value: string | undefined): string[] {
+export function keywords(value: string | undefined): string[] {
   return (value ?? "").split(/[\s,]+/).filter(Boolean);
 }
 
-/** A `getComputedStyle` length, or 0 for the ones jsdom/UA leave blank. */
-function px(value: string | undefined): number {
-  const n = Number.parseFloat(value ?? "");
-  return Number.isFinite(n) ? n : 0;
-}
-
 /**
- * Whether `style` makes its element the containing block for absolutely
- * positioned descendants. Anything that promotes an element to a containing
- * block for *fixed* descendants does so for absolute ones too, hence the
- * transform/filter/contain family alongside the position check.
+ * Whether `style` makes its element the containing block for *fixed* descendants,
+ * and so for absolutely positioned ones too. Most of this has no effect on an
+ * inline element, which is for the caller to know.
  *
  * jsdom resolves most of these to `""` rather than `"none"`; both count as
  * absent, so this reads the same headless as it does in a browser.
  */
-function establishesContainingBlock(style: CSSStyleDeclaration): boolean {
-  if (style.position !== "" && style.position !== "static") return true;
+export function movesFixed(style: CSSStyleDeclaration): boolean {
   for (const value of [
     style.transform,
     style.translate,
@@ -95,6 +88,11 @@ function establishesContainingBlock(style: CSSStyleDeclaration): boolean {
   if (keywords(style.contain).some((word) => CONTAINING_CONTAIN.has(word))) return true;
   if (keywords(style.willChange).some((word) => CONTAINING_WILL_CHANGE.has(word))) return true;
   return false;
+}
+
+/** Whether `style` makes its element the containing block for absolute descendants. */
+function establishesContainingBlock(style: CSSStyleDeclaration): boolean {
+  return (style.position !== "" && style.position !== "static") || movesFixed(style);
 }
 
 /**

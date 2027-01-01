@@ -13,10 +13,13 @@
 // same-origin policy would never have let the page read for itself.
 import type { FrameSource } from "../engine/frameSource";
 import type { Engine } from "../engine/types";
+import { ancestorClips } from "./ancestorClip";
 import { createHost } from "./host";
+import type { HostPlace } from "./host";
 import { hostBlendMode, mirrorStyle, shownOpacity } from "./imageStyle";
+import { FAR, intersect, rectangle, toClipPath } from "./polygon";
 import { trackImageBox } from "./trackBox";
-import { boxWithin, overlayBox } from "./transformBox";
+import { apply, boxWithin, IDENTITY, invert, overlayBox, parseLinear } from "./transformBox";
 import type { OverlayBox } from "./transformBox";
 
 export interface Overlay {
@@ -27,9 +30,6 @@ export interface Overlay {
 
 // Sit above page content but leave headroom for the controls host.
 const OVERLAY_Z_INDEX = "2147483646";
-
-// Far enough out that no shadow or outline reaches it.
-const CLIP_NOTHING = "-9999px";
 
 /**
  * Position a canvas exactly over `img` and blit the engine's current frame,
@@ -104,8 +104,8 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   /**
    * How much of `box`, placed inside `container`, can show without giving the
    * container more to scroll than the page put in it. An image in a scrolling
-   * pane within a dialog has a box that runs on past the dialog's edge; the pane
-   * cuts the image off there, but nothing does the canvas.
+   * pane within a dialog has a box that runs on past the dialog's edge. The pane
+   * keeps that from the dialog; the host's clip path only keeps it from being seen.
    */
   const fitWithin = (box: OverlayBox, container: Element): { width: number; height: number } => {
     const right = box.left + box.width;
@@ -125,6 +125,39 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   };
 
   /**
+   * The host's `clip-path`: the part of it that shows, `shown` in size, and through
+   * the elements around the img. `onPage` is where the host is on the page.
+   *
+   * A clip path is drawn with its element's own transform, so what the page cuts off
+   * has to be turned back by that first. What paints around the picture, such as its
+   * shadow, is only cut where something cuts it. The page's own `clip-path` for the
+   * img is no part of this: the canvas has that one (see ./imageStyle).
+   */
+  const clipPath = (
+    onPage: OverlayBox,
+    box: OverlayBox,
+    shown: { width: number; height: number },
+    place: HostPlace,
+  ): string => {
+    let visible = rectangle({
+      top: -FAR,
+      right: shown.width < box.width ? shown.width : FAR,
+      bottom: shown.height < box.height ? shown.height : FAR,
+      left: -FAR,
+    });
+    const undo = invert(parseLinear(onPage.transform) ?? IDENTITY);
+    // With no way back, the picture is flat, and there is nothing of it to see.
+    if (!undo) return "none";
+    for (const shape of ancestorClips(img, place)) {
+      const own = shape.map(({ x, y }) =>
+        apply(undo, x + window.scrollX - onPage.left, y + window.scrollY - onPage.top),
+      );
+      visible = intersect(visible, own);
+    }
+    return toClipPath(visible, shown.width, shown.height);
+  };
+
+  /**
    * Lay the host over the img's current border-box, and mirror whatever CSS
    * transform the page has on it (see ./transformBox).
    *
@@ -139,11 +172,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     const shown = within ? fitWithin(box, within) : box;
     mounted.host.style.width = `${shown.width}px`;
     mounted.host.style.height = `${shown.height}px`;
-    // Cut the canvas off at the edges that were trimmed, and only there.
-    const right = shown.width < box.width ? "0" : CLIP_NOTHING;
-    const bottom = shown.height < box.height ? "0" : CLIP_NOTHING;
-    mounted.host.style.clipPath =
-      shown === box ? "none" : `inset(${CLIP_NOTHING} ${right} ${bottom} ${CLIP_NOTHING})`;
+    mounted.host.style.clipPath = clipPath(onPage, box, shown, place);
     canvas.style.width = `${box.width}px`;
     canvas.style.height = `${box.height}px`;
     mounted.host.style.transform = box.transform;

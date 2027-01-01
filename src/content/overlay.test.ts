@@ -243,6 +243,32 @@ test("the canvas follows a fade of what the image is in", async () => {
   inCardOverlay.destroy();
 });
 
+test("the host is cut where a box around the image cuts it, and follows that", async () => {
+  const pane = document.createElement("div");
+  pane.style.overflow = "hidden";
+  const inPane = pane.appendChild(document.createElement("img"));
+  document.body.appendChild(pane);
+  const place = (el: Element, left: number, top: number, width: number, height: number): void => {
+    el.getBoundingClientRect = () => ({ left, top, width, height }) as DOMRect;
+  };
+  place(pane, 10, 10, 100, 100);
+  place(inPane, 30, 0, 200, 200);
+  const cut = createOverlay(inPane, fakeEngine(), deferredSource([0]));
+  const host = document.documentElement.lastElementChild as HTMLElement;
+  assert.equal(host.style.clipPath, "inset(10px 120px 90px -20px)", "measured from the host");
+  place(inPane, 30, -500, 200, 200);
+  window.dispatchEvent(new window.Event("scroll"));
+  flushFrame();
+  // All below the host, where only a very large shadow could still be seen.
+  assert.equal(host.style.clipPath, "inset(510px 120px -410px -20px)", "out of sight");
+  pane.style.overflow = "visible";
+  await new Promise((resolve) => setTimeout(resolve, 0)); // deliver the mutation
+  flushFrame();
+  assert.equal(host.style.clipPath, "none");
+  cut.destroy();
+  pane.remove();
+});
+
 test("an inline visibility the page set itself is restored, priority included", () => {
   const hidden = document.createElement("img");
   hidden.style.setProperty("visibility", "collapse", "important");
