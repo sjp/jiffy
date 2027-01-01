@@ -68,6 +68,7 @@ import { Browser, detectBrowserPlatform, install, resolveBuildId } from "@puppet
 import puppeteer, {
   TargetType,
   type Browser as PuppeteerBrowser,
+  type CDPSession,
   type Page,
   type WebWorker,
 } from "puppeteer-core";
@@ -374,73 +375,136 @@ function expectFrame(sample: Sample, frame: 0 | 1, what: string): void {
   );
 }
 
+/** The parts of a DevTools Protocol DOM node read here. */
+interface DomNode {
+  backendNodeId: number;
+  localName: string;
+  attributes?: string[];
+  children?: DomNode[];
+  shadowRoots?: DomNode[];
+}
+
+/** One DevTools session per page, for looking inside shadow roots (see barNodes). */
+const sessions = new WeakMap<Page, Promise<CDPSession>>();
+function devtools(page: Page): Promise<CDPSession> {
+  let session = sessions.get(page);
+  if (!session) {
+    session = page.createCDPSession();
+    sessions.set(page, session);
+  }
+  return session;
+}
+
+/** The value of `node`'s attribute `name`, or undefined if it has none. */
+function attr(node: DomNode, name: string): string | undefined {
+  const list = node.attributes ?? [];
+  const at = list.findIndex((value, i) => i % 2 === 0 && value === name);
+  return at < 0 ? undefined : list[at + 1];
+}
+
+/** `node` and everything under it, shadow trees included, in document order. */
+function flatten(node: DomNode): DomNode[] {
+  return [node, ...[...(node.shadowRoots ?? []), ...(node.children ?? [])].flatMap(flatten)];
+}
+
+const isBar = (node: DomNode): boolean =>
+  attr(node, "aria-label") === "Jiffy playback controls" &&
+  (attr(node, "class") ?? "").split(" ").includes("bar");
+
+/**
+ * Every control bar on the page, as the list of nodes in it, the bar itself
+ * first. Page script can't be used to find them, so they are read over the
+ * DevTools Protocol, which sees into any shadow root; nothing in the build has
+ * to open one up for the test.
+ */
+async function barNodes(page: Page): Promise<DomNode[][]> {
+  const session = await devtools(page);
+  const { root: doc } = await session.send("DOM.getDocument", { depth: -1, pierce: true });
+  return flatten(doc as DomNode)
+    .filter(isBar)
+    .map(flatten);
+}
+
+/** Run `fn` in the page with `node` as its argument, and return what it returns. */
+async function onNode<T>(page: Page, node: DomNode, fn: (el: HTMLElement) => T): Promise<T> {
+  const session = await devtools(page);
+  const { object } = await session.send("DOM.resolveNode", { backendNodeId: node.backendNodeId });
+  const { result, exceptionDetails } = await session.send("Runtime.callFunctionOn", {
+    objectId: object.objectId!,
+    functionDeclaration: `function () { return (${fn.toString()})(this); }`,
+    returnByValue: true,
+  });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? "onNode failed");
+  return result.value as T;
+}
+
 /**
  * How many overlays and control bars are on the page, read from their hosts on
- * <html>. The overlay's shadow root is closed, so its host is told apart by the
- * stacking order it carries rather than by anything inside it; the bar's is
- * open, and has the bar in it.
+ * <html>. The overlay's host is told apart by the stacking order it carries.
  */
-function jiffyHosts(page: Page): Promise<{ overlays: number; controls: number }> {
-  return page.evaluate(() => {
-    const hosts = [...document.documentElement.children] as HTMLElement[];
-    return {
-      overlays: hosts.filter((el) => el.shadowRoot === null && el.style.zIndex === "2147483646")
-        .length,
-      controls: hosts.filter((el) =>
-        el.shadowRoot?.querySelector('[aria-label="Jiffy playback controls"]'),
+async function jiffyHosts(page: Page): Promise<{ overlays: number; controls: number }> {
+  const overlays = await page.evaluate(
+    () =>
+      ([...document.documentElement.children] as HTMLElement[]).filter(
+        (el) => el.shadowRoot === null && el.style.zIndex === "2147483646",
       ).length,
-    };
+  );
+  return { overlays, controls: (await barNodes(page)).length };
+}
+
+/** The first control in any bar for which `matches` holds. */
+async function findControl(
+  page: Page,
+  matches: (node: DomNode) => boolean,
+): Promise<DomNode | undefined> {
+  return (await barNodes(page)).flat().find(matches);
+}
+
+/** Click `node` with the real mouse, as a user would. */
+async function clickNode(page: Page, node: DomNode): Promise<void> {
+  const session = await devtools(page);
+  const { backendNodeId } = node;
+  await session.send("DOM.scrollIntoViewIfNeeded", { backendNodeId });
+  const centre = await onNode(page, node, (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   });
+  await page.mouse.click(centre.x, centre.y);
 }
 
 /**
  * Click the control labelled `label` in the first control bar that has one, and
- * say whether there was one. The controls' host is the one on <html> whose
- * (open) shadow root has the bar in it; the overlay's is closed and reads as
- * shadowRoot === null.
+ * say whether there was one.
  */
-function pressControl(page: Page, label: string): Promise<boolean> {
-  return page.evaluate((name) => {
-    const selector = `[aria-label="${name}"]`;
-    const host = [...document.documentElement.children].find((el) =>
-      el.shadowRoot?.querySelector(selector),
-    );
-    if (!host) return false;
-    host.shadowRoot!.querySelector<HTMLElement>(selector)!.click();
-    return true;
-  }, label);
+async function pressControl(page: Page, label: string): Promise<boolean> {
+  const control = await findControl(page, (node) => attr(node, "aria-label") === label);
+  if (!control) return false;
+  await clickNode(page, control);
+  return true;
 }
 
 /** Focus the first control bar, so real key presses go to it. */
-function focusBar(page: Page): Promise<void> {
-  return page.evaluate(() => {
-    const host = [...document.documentElement.children].find((el) =>
-      el.shadowRoot?.querySelector(".bar"),
-    );
-    host!.shadowRoot!.querySelector<HTMLElement>(".bar")!.focus();
-  });
+async function focusBar(page: Page): Promise<void> {
+  const bar = await findControl(page, isBar);
+  await onNode(page, bar!, (el) => el.focus());
 }
 
-/** Whether the first control bar has something matching `selector` in it. */
-function barHas(page: Page, selector: string): Promise<boolean> {
-  return page.evaluate((sel) => {
-    const host = [...document.documentElement.children].find((el) =>
-      el.shadowRoot?.querySelector(".bar"),
-    );
-    return host?.shadowRoot?.querySelector(sel) != null;
-  }, selector);
+/** Whether the first control bar has something in it for which `matches` holds. */
+async function barHas(page: Page, matches: (node: DomNode) => boolean): Promise<boolean> {
+  return (await barNodes(page))[0]?.some(matches) ?? false;
 }
 
 /**
  * The first control bar's readout tooltip: its `title`, and the visually hidden
  * copy of it that assistive tech reads. Null if there is no bar.
  */
-function readoutInfo(page: Page): Promise<{ title: string | null; hidden: string | null } | null> {
-  return page.evaluate(() => {
-    const host = [...document.documentElement.children].find((el) =>
-      el.shadowRoot?.querySelector(".bar"),
-    );
-    const readout = host?.shadowRoot?.querySelector(".readout");
+async function readoutInfo(
+  page: Page,
+): Promise<{ title: string | null; hidden: string | null } | null> {
+  const bar = await findControl(page, isBar);
+  if (!bar) return null;
+  return onNode(page, bar, (el) => {
+    const readout = el.querySelector(".readout");
     if (!readout) return null;
     return {
       title: readout.getAttribute("title"),
@@ -680,11 +744,17 @@ describe("a transformed, scrolled page with a same-origin and a cross-origin ima
     });
     test("pressing ? opens the shortcuts help", async () => {
       await page.keyboard.press("?");
-      expect(await barHas(page, '[role="dialog"][aria-label="Keyboard shortcuts"]')).toBe(true);
+      expect(
+        await barHas(
+          page,
+          (node) =>
+            attr(node, "role") === "dialog" && attr(node, "aria-label") === "Keyboard shortcuts",
+        ),
+      ).toBe(true);
     });
     test("Escape closes the shortcuts help", async () => {
       await page.keyboard.press("Escape");
-      expect(await barHas(page, '[role="dialog"]')).toBe(false);
+      expect(await barHas(page, (node) => attr(node, "role") === "dialog")).toBe(false);
     });
   });
 
@@ -858,14 +928,8 @@ describe("a page with a strict Content-Security-Policy", () => {
     // The bar's stylesheet is a `<style>` in its shadow root. Unstyled, the bar
     // is a plain block of default buttons rather than a flex row.
     test("the control bar is styled under a strict CSP", async () => {
-      const barDisplay = await cspPage.evaluate(() => {
-        const selector = '[aria-label="Jiffy playback controls"]';
-        const host = [...document.documentElement.children].find((el) =>
-          el.shadowRoot?.querySelector(selector),
-        );
-        const bar = host?.shadowRoot?.querySelector(selector);
-        return bar ? getComputedStyle(bar).display : null;
-      });
+      const bar = await findControl(cspPage, isBar);
+      const barDisplay = bar && (await onNode(cspPage, bar, (el) => getComputedStyle(el).display));
       expect(barDisplay).toBe("inline-flex");
     });
     test("a strict CSP keeps the decode out of a blob: worker", () => {
