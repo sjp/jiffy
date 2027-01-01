@@ -124,7 +124,8 @@ still work while the bar has focus. The same list is on the bar itself: press
   scales an image in 2D, the player is turned and sized to match it. A 3D
   transform or a perspective can't be matched that way, so the player covers
   the rectangle the image takes up on screen instead, upright, and won't line
-  up with the tilted image.
+  up with the tilted image. The same goes for an image turned to follow a CSS
+  motion path (`offset-path`).
 - **SVG effects defined in the page aren't applied.** The player takes on the
   image's own border, padding, shadow, filter, mask and so on, but not a filter,
   mask or clip path that refers to an SVG element in the page (`url(#…)`), which
