@@ -439,6 +439,37 @@ test("an inline visibility the page set itself is restored, priority included", 
 
 // The engine keeps advancing while the image is scrolled away, but no frame is
 // fetched or painted until it can be seen again, and then only the current one.
+// The backdrop inherits the visibility the img is hidden with.
+test("the img's backdrop is kept while it is fullscreen by itself", () => {
+  const holder = document.createElement("div");
+  document.body.appendChild(holder);
+  const tree = holder.attachShadow({ mode: "open" });
+  const full = document.createElement("img");
+  tree.appendChild(full);
+  let isFull = false;
+  full.matches = ((selector: string) =>
+    isFull && selector.includes(":fullscreen")) as typeof full.matches;
+  const resize = () => {
+    window.dispatchEvent(new window.Event("resize"));
+    flushFrame();
+  };
+  const rules = () => [...tree.querySelectorAll("style")].map((el) => el.textContent).join();
+
+  const player = createOverlay(full, fakeEngine(), deferredSource([0]));
+  assert.equal(rules(), "", "nothing is added to the page before");
+  isFull = true;
+  resize();
+  assert.match(rules(), /::backdrop \{ visibility: visible; \}/, "in the image's own tree");
+  isFull = false;
+  resize();
+  assert.equal(rules(), "", "gone on leaving fullscreen");
+  isFull = true;
+  resize();
+  player.destroy();
+  assert.equal(rules(), "", "gone with the player");
+  holder.remove();
+});
+
 test("an off-screen player doesn't draw", () => {
   const far = document.createElement("img");
   document.body.appendChild(far);

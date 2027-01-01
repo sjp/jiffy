@@ -18,6 +18,7 @@ import { createHost } from "./host";
 import type { HostPlace } from "./host";
 import { hostBlendMode, mirrorStyle, shownOpacity } from "./imageStyle";
 import { FAR, intersect, rectangle, toClipPath } from "./polygon";
+import { isFullscreen } from "./topLayer";
 import { trackImageBox } from "./trackBox";
 import { apply, boxWithin, IDENTITY, invert, overlayBox, parseLinear } from "./transformBox";
 import type { OverlayBox } from "./transformBox";
@@ -108,6 +109,24 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   const savedVisibilityPriority = img.style.getPropertyPriority("visibility");
   img.style.setProperty("visibility", "hidden", "important");
 
+  // An image that is fullscreen by itself has a backdrop, black unless the page
+  // says otherwise, and that inherits the `visibility` above: without it, the page
+  // would show all around the image. Any rule at all comes before inheritance, and
+  // one as weak as this, ahead of the page's own, gives way to whatever the page has
+  // for the backdrop. It goes in the image's own tree, as a stylesheet doesn't reach
+  // into another.
+  const backdrop = document.createElement("style");
+  backdrop.textContent = ":where(img:fullscreen)::backdrop { visibility: visible; }";
+  const keepBackdrop = (): void => {
+    if (!isFullscreen(img)) {
+      backdrop.remove();
+      return;
+    }
+    const tree = img.getRootNode();
+    const parent = tree instanceof ShadowRoot ? tree : (document.head ?? document.documentElement);
+    if (backdrop.parentNode !== parent) parent.prepend(backdrop);
+  };
+
   mounted.shadow.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
@@ -176,6 +195,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
    * page is free to rotate or scale the image while the player is up.
    */
   const reposition = (): void => {
+    keepBackdrop();
     const place = mounted.settle();
     const { top, within } = place;
     const onPage = overlayBox(img, top);
@@ -325,6 +345,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
       if (savedVisibility)
         img.style.setProperty("visibility", savedVisibility, savedVisibilityPriority);
       else img.style.removeProperty("visibility");
+      backdrop.remove();
       unsubscribe();
       visibility?.disconnect();
       untrack();

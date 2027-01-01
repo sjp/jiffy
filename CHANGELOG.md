@@ -199,7 +199,6 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   `<body>`, such as frameset pages. There, messages and the outline used to
   stay invisible, and on a page with no `<body>` at all they failed with an
   error.
-
 - Jiffy's messages stay on screen. "Loading…" and its ✕, or the reason an image
   can't be played, were cut off when the click was near the top or the right edge
   of the window. They now go below or beside the click when there is no room
@@ -213,6 +212,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   `café.gif` as `café-f001.png`, not `caf-f001.png`.
 - Picking an image in a dialog that lies over an image Jiffy is already playing
   plays the one in the dialog. It used to turn off the one behind.
+- An image that is fullscreen all by itself keeps its black backdrop while it
+  plays. The page used to show in the bars around it.
 
 ### Security
 

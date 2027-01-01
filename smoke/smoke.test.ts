@@ -2990,6 +2990,27 @@ describe("an image the page has styled", () => {
     await expectSame(faded, "back on the page");
   });
 
+  test.for([
+    { what: "black", css: "" },
+    { what: "as the page has it", css: "#pic::backdrop { background: #0a0; opacity: 0.5; }" },
+  ])("keeps the backdrop $what when it goes fullscreen itself", async ({ css }) => {
+    await addCss(`${css} #pic { border: 10px solid #0f0; }`);
+    const fullscreen = (): Promise<void> =>
+      page.evaluate(() => document.querySelector("#pic")!.requestFullscreen());
+    const styles = (): Promise<number> => page.$$eval("style", (els) => els.length);
+    const onPage = await shoot();
+    await fullscreen();
+    const before = await shoot();
+    await page.evaluate(() => document.exitFullscreen());
+    await pickAlone();
+    const styled = await styles();
+    await fullscreen();
+    await expectSame(before, "in fullscreen");
+    await page.evaluate(() => document.exitFullscreen());
+    await expectSame(onPage, "back on the page");
+    expect(await styles(), "nothing is left in the page").toBe(styled);
+  });
+
   test("follows a class that turns and scales it, at once or in a transition", async () => {
     await addCss(`.turned { rotate: 30deg; scale: 0.6 -0.8; }
       .slowly { transition: rotate 0.2s, scale 0.2s; }`);
