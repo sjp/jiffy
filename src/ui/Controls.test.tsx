@@ -279,6 +279,53 @@ describe("the controls bar drives the engine", () => {
     assert.ok(loopToggle(), "returned to the main panel after choosing a speed");
   });
 
+  // Changing panels removes the row that was used. Chromium reports a removed
+  // element that has the focus as losing it to nowhere, other browsers may report
+  // nothing, and jsdom is one of those, so the report is made here.
+  test("stays open, with the focus, while its panels change", async () => {
+    const menu = () => container.querySelector<HTMLElement>('[role="menu"]');
+    const focusedText = () => document.activeElement?.textContent ?? "";
+    const row = (label: string) => rowLabelled(label)!;
+    const proto = window.Element.prototype;
+    const realRemove = Object.getOwnPropertyDescriptor(proto, "remove")!;
+    const removedWithFocus: string[] = [];
+    proto.remove = function (this: Element) {
+      const active = document.activeElement;
+      if (active && this.contains(active)) {
+        removedWithFocus.push(active.textContent ?? "");
+        active.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+      }
+      (realRemove.value as () => void).call(this);
+    };
+    try {
+      await act(() => row("Speed").focus());
+      await act(() => row("Speed").click());
+      assert.equal(menu()?.getAttribute("aria-label"), "Speed", "Speed shows the speeds");
+      assert.equal(focusedText(), "2×", "…on the current one");
+
+      await act(() => row("4×").focus());
+      await act(() => row("4×").click());
+      assert.equal(menu()?.getAttribute("aria-label"), "Settings", "choosing goes back");
+      assert.equal(focusedText(), "Speed4×", "…to the row that now says so");
+      assert.equal(engine.state.speed, 4);
+
+      await press("ArrowRight", {}, document.activeElement!);
+      assert.equal(menu()?.getAttribute("aria-label"), "Speed", "ArrowRight opens it");
+      await press("ArrowLeft", {}, document.activeElement!);
+      assert.equal(menu()?.getAttribute("aria-label"), "Settings", "ArrowLeft goes back");
+
+      await act(() => row("Speed").click());
+      const back = container.querySelector<HTMLElement>(".menu-back")!;
+      await act(() => back.focus());
+      await act(() => back.click());
+      assert.equal(menu()?.getAttribute("aria-label"), "Settings", "so does the header");
+      assert.equal(focusedText(), "Speed4×");
+      assert.deepEqual(removedWithFocus, [], "the focus was never on a row that went away");
+    } finally {
+      Object.defineProperty(proto, "remove", realRemove);
+    }
+  });
+
   // Reverse and Ping Pong are mutually-exclusive toggles that drive the engine.
   test("Reverse and Ping Pong are mutually exclusive", async () => {
     const checkboxes = () =>

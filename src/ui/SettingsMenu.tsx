@@ -79,13 +79,26 @@ export function SettingsMenu({
   /** Whether row `i` is the one row in the tab order (roving tabindex). */
   const roving = (i: number): number => (i === active ? 0 : -1);
 
+  // Changing panels removes the row that has the focus. Browsers differ on what
+  // they say then: Chromium reports the focus as gone to nowhere, just as when
+  // the user leaves the menu, and <Controls> would close it; others may report
+  // nothing. So the focus is never on a row that goes away: it waits on the
+  // panel's own element, which both panels share, until the effect below puts it
+  // on a row of the new one.
+  const holdFocus = (): void => panelRef.current?.focus({ preventScroll: true });
+
   // Leaving a sub-panel lands back on the row that opened it, not at the top.
   // Nav state like `openId`, and set in the same breath, so the effect below
   // sees both at once and runs a single time per panel change.
   const [returnRow, setReturnRow] = useState(0);
   const openPanel = (id: string, fromIndex: number): void => {
+    holdFocus();
     setReturnRow(fromIndex);
     setOpenId(id);
+  };
+  const closePanel = (): void => {
+    holdFocus();
+    setOpenId(null);
   };
 
   // Whenever the panel changes — the menu opening, or a step in or out of a
@@ -141,7 +154,7 @@ export function SettingsMenu({
       }
       case "ArrowLeft":
         if (!entry) return;
-        setOpenId(null);
+        closePanel();
         break;
       default:
         return;
@@ -157,6 +170,7 @@ export function SettingsMenu({
         class="menu-panel"
         role="menu"
         aria-label={entry.label}
+        tabIndex={-1} // see holdFocus
         ref={panelRef}
         onKeyDown={onKeyDown}
       >
@@ -166,7 +180,7 @@ export function SettingsMenu({
           role="menuitem" // a menu may hold nothing else, and its rows are counted
           aria-label="Back"
           tabIndex={roving(0)}
-          onClick={() => setOpenId(null)}
+          onClick={closePanel}
         >
           <span class="menu-check">
             <BackIcon />
@@ -185,7 +199,7 @@ export function SettingsMenu({
               tabIndex={roving(i + 1)} // +1: the back header is row 0
               onClick={() => {
                 onChange(entry.id, option.value);
-                setOpenId(null); // back to the main panel after choosing
+                closePanel(); // back to the main panel after choosing
               }}
             >
               <span class="menu-check">{chosen && <CheckIcon />}</span>
@@ -199,7 +213,14 @@ export function SettingsMenu({
 
   // Main panel: the settings, then the actions under a divider.
   return (
-    <div class="menu-panel" role="menu" aria-label="Settings" ref={panelRef} onKeyDown={onKeyDown}>
+    <div
+      class="menu-panel"
+      role="menu"
+      aria-label="Settings"
+      tabIndex={-1} // see holdFocus
+      ref={panelRef}
+      onKeyDown={onKeyDown}
+    >
       {config.length === 0 && actions.length === 0 && <div class="menu-empty">No settings</div>}
       {config.map((e, i) =>
         e.kind === "toggle" ? (

@@ -247,6 +247,12 @@
   flex-direction: column;
 }
 
+/* It has the focus only on the way from one row to another; an outline around
+   the whole menu would flash by. */
+.menu-panel:focus {
+  outline: none;
+}
+
 /* Full-width menu rows. This rule comes after `.bar button` so, at equal
    specificity, it wins — overriding the compact 28x28 icon-button sizing. */
 .menu button {

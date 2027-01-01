@@ -93,6 +93,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- **Speed** in the ⚙ menu shows the speeds to choose from. In Chrome, choosing
+  it closed the whole menu instead, so the speed could not be changed there.
 - A cross-origin image on a slow connection or from a slow server loads however
   long it takes, as long as data keeps coming. The download used to be cut off
   after two minutes, and the browser could end it sooner, after 30 seconds of

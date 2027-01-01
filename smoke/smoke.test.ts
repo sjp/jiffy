@@ -69,6 +69,7 @@ import puppeteer, {
   TargetType,
   type Browser as PuppeteerBrowser,
   type CDPSession,
+  type KeyInput,
   type Page,
   type WebWorker,
 } from "puppeteer-core";
@@ -1539,6 +1540,198 @@ describe("Space on the player bar", () => {
   });
 });
 
+// The browser takes the focus off an element that is removed, and says so or not
+// as it likes, which jsdom doesn't imitate. So whether the menu stays open while
+// its rows are swapped only shows with real input in a real browser.
+describe("the settings menu", () => {
+  let page: Page;
+  let seen: Seen;
+  /** The panel that is open and the row with the focus, or null with the menu closed. */
+  const menu = async (): Promise<string | null> =>
+    onNode(page, (await findControl(page, isBar))!, (el) => {
+      const panel = el.querySelector('[role="menu"]');
+      if (!panel) return null;
+      const row = (el.getRootNode() as ShadowRoot).activeElement?.closest(".menu-row");
+      const text = [...(row?.querySelectorAll(".menu-label, .menu-value") ?? [])]
+        .map((part) => part.textContent)
+        .join(" ");
+      return `${panel.getAttribute("aria-label")} > ${row?.getAttribute("aria-label") ?? text}`;
+    });
+  /** The label of what has the focus in the bar, or null if it is elsewhere. */
+  const focused = async (): Promise<string | null> =>
+    onNode(
+      page,
+      (await findControl(page, isBar))!,
+      (el) => (el.getRootNode() as ShadowRoot).activeElement?.getAttribute("aria-label") ?? null,
+    );
+  /** Click the menu row that says `text`, with the real mouse. */
+  const clickRow = async (text: string): Promise<void> => {
+    for (const node of (await barNodes(page)).flat()) {
+      if (!(attr(node, "class") ?? "").split(" ").includes("menu-row")) continue;
+      if (!(await onNode(page, node, (el) => el.textContent)).includes(text)) continue;
+      await clickNode(page, node);
+      return;
+    }
+    throw new Error(`no menu row says ${text}`);
+  };
+  /** Press `keys` in turn. */
+  const press = async (...keys: KeyInput[]): Promise<void> => {
+    for (const key of keys) await page.keyboard.press(key);
+  };
+  const openMenu = async (): Promise<void> => {
+    expect(await pressControl(page, "Settings")).toBe(true);
+    await expect.poll(menu).toBe("Settings > Loop");
+  };
+  /** Open the menu and go down to the Speed row, which shows `speed`. */
+  const goToSpeed = async (speed: string): Promise<void> => {
+    await openMenu();
+    await press("ArrowDown", "ArrowDown", "ArrowDown");
+    expect(await menu()).toBe(`Settings > Speed ${speed}`);
+  };
+  /** How long a frame stays up while playing, in ms: the median of a few. */
+  const frameTime = async (): Promise<number> => {
+    const readout = (await findControl(page, (node) => attr(node, "class") === "readout"))!;
+    await onNode(page, readout, (el) => {
+      let last = el.textContent;
+      const changes: number[] = [];
+      Object.assign(el, { changes });
+      new MutationObserver(() => {
+        if (el.textContent === last) return;
+        last = el.textContent;
+        changes.push(performance.now());
+      }).observe(el, { characterData: true, childList: true, subtree: true });
+    });
+    const changes = () =>
+      onNode(page, readout, (el) => (el as unknown as { changes: number[] }).changes);
+    await pressControl(page, "Play");
+    await expect.poll(async () => (await changes()).length, { timeout: 10_000 }).toBeGreaterThan(5);
+    await pressControl(page, "Pause");
+    const times = await changes();
+    const gaps = times.slice(1).map((time, i) => time - times[i]!);
+    return gaps.toSorted((a, b) => a - b)[Math.floor(gaps.length / 2)]!;
+  };
+
+  beforeEach(async () => {
+    const url = `http://127.0.0.1:${port}/?menu`;
+    page = await chrome!.newPage();
+    seen = watch(page);
+    await page.goto(url, { waitUntil: "load" });
+    await pick(worker, page, url, "#local");
+    // The GIF plays through once; looped, there is time to measure its speed.
+    await focusBar(page);
+    await press("l");
+  });
+  afterEach(async () => {
+    expect(seen.pageErrors).toEqual([]);
+    await page.close();
+  });
+
+  test("sets the speed by mouse, and goes on to other settings", async () => {
+    expect(await frameTime()).toBeLessThan(200);
+    await openMenu();
+    await clickRow("Speed");
+    await expect.poll(menu).toBe("Speed > Normal");
+    await clickRow("0.25×");
+    await expect.poll(menu).toBe("Settings > Speed 0.25×");
+    await clickRow("Reverse");
+    expect(await menu()).toBe("Settings > Reverse");
+    await clickRow("Speed");
+    await expect.poll(menu).toBe("Speed > 0.25×");
+    await clickRow("Speed"); // the header, which goes back
+    await expect.poll(menu).toBe("Settings > Speed 0.25×");
+    await pressControl(page, "Settings");
+    expect(await menu()).toBe(null);
+    expect(await frameTime()).toBeGreaterThan(300);
+  });
+
+  test.each(["Enter", "Space", "ArrowRight"] as const)(
+    "sets the speed by keyboard, opening it with %s",
+    async (key) => {
+      const choose = key === "ArrowRight" ? "Enter" : key;
+      await goToSpeed("Normal");
+      await press(key);
+      await expect.poll(menu).toBe("Speed > Normal");
+      await press("ArrowUp", "ArrowUp", choose);
+      await expect.poll(menu).toBe("Settings > Speed 0.25×");
+      // Out again without choosing: by the header, then by the arrow.
+      await press(key);
+      await expect.poll(menu).toBe("Speed > 0.25×");
+      await press("Home", choose);
+      await expect.poll(menu).toBe("Settings > Speed 0.25×");
+      await press(key);
+      await expect.poll(menu).toBe("Speed > 0.25×");
+      await press("ArrowLeft");
+      await expect.poll(menu).toBe("Settings > Speed 0.25×");
+      // And on to another setting.
+      await press("ArrowUp", choose);
+      expect(await menu()).toBe("Settings > Ping Pong");
+      await press("Escape");
+      expect(await menu()).toBe(null);
+      expect(await frameTime()).toBeGreaterThan(300);
+    },
+  );
+
+  // From the main panel, and from a sub-panel, which is the one that was swapped in.
+  describe.each(["Settings", "Speed"])("closes from the %s panel", (panel) => {
+    beforeEach(async () => {
+      await page.evaluate(() => {
+        document.body.append(Object.assign(document.createElement("button"), { id: "other" }));
+      });
+      await goToSpeed("Normal");
+      if (panel === "Settings") return;
+      await press("Enter");
+      await expect.poll(menu).toBe("Speed > Normal");
+    });
+
+    test("on Tab, which goes on to the next control", async () => {
+      await press("Tab");
+      expect(await menu()).toBe(null);
+      expect(await focused()).toBe("Close");
+    });
+    test("on Escape, which goes back to the cog", async () => {
+      await press("Escape");
+      expect(await menu()).toBe(null);
+      expect(await focused()).toBe("Settings");
+    });
+    test("on a press elsewhere in the bar", async () => {
+      await pressControl(page, "Next frame");
+      expect(await menu()).toBe(null);
+      expect(await focused()).toBe("Next frame");
+    });
+    test("on a press on the page", async () => {
+      await page.mouse.click(2, 2);
+      expect(await menu()).toBe(null);
+      expect(await focused()).toBe(null);
+    });
+    test("on a press of the cog", async () => {
+      await pressControl(page, "Settings");
+      expect(await menu()).toBe(null);
+    });
+    test("when a script moves the focus", async () => {
+      await page.evaluate(() => document.querySelector<HTMLElement>("#other")!.focus());
+      expect(await menu()).toBe(null);
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("other");
+    });
+    test("when the window loses the focus", async () => {
+      const other = await chrome!.newPage();
+      await other.bringToFront();
+      await expect.poll(menu).toBe(null);
+      await other.close();
+    });
+  });
+
+  test("closes on an action row, after the speed was changed", async () => {
+    await goToSpeed("Normal");
+    await press("Enter");
+    await expect.poll(menu).toBe("Speed > Normal");
+    await press("ArrowDown", "Enter");
+    await expect.poll(menu).toBe("Settings > Speed 1.5×");
+    await clickRow("Keyboard shortcuts");
+    expect(await menu()).toBe(null);
+    await expect.poll(focused).toBe("Keyboard shortcuts");
+  });
+});
+
 // What a screen reader is told, as far as the browser's side of it goes.
 describe("the accessibility tree", () => {
   let page: Page;
@@ -2251,6 +2444,32 @@ describe("an image in the top layer", () => {
     expect(await isUp("#modal"), "Escape closed the menu").toBe(true);
     await topPage.keyboard.press("Escape");
     expect(await isUp("#modal"), "with neither open, Escape is the dialog's").toBe(false);
+  });
+  // The bar is a popover of its own in there, and what is outside it is inert.
+  test("the speed can be set from the menu inside a modal dialog", async () => {
+    await showModal("#modal");
+    await pick(worker, topPage, topUrl, "#modal img");
+    /** The open panel's name and the text of the row with the focus. */
+    const menu = async (): Promise<string | null> =>
+      onNode(topPage, (await findControl(topPage, isBar))!, (el) => {
+        const panel = el.querySelector('[role="menu"]');
+        const row = (el.getRootNode() as ShadowRoot).activeElement;
+        return panel && `${panel.getAttribute("aria-label")} > ${row?.textContent}`;
+      });
+    await pressControl(topPage, "Settings");
+    await expect.poll(menu).toBe("Settings > Loop");
+    for (let i = 0; i < 3; i++) await topPage.keyboard.press("ArrowDown");
+    await topPage.keyboard.press("Enter");
+    await expect.poll(menu).toBe("Speed > Normal");
+    await topPage.keyboard.press("ArrowDown");
+    await topPage.keyboard.press("Enter");
+    await expect.poll(menu).toBe("Settings > Speed1.5×");
+    const row = await findControl(topPage, (node) => attr(node, "data-entry") === "speed");
+    await clickNode(topPage, row!);
+    await expect.poll(menu).toBe("Speed > 1.5×");
+    await topPage.keyboard.press("Escape");
+    expect(await menu()).toBe(null);
+    expect(await isUp("#modal"), "Escape closed the menu alone").toBe(true);
   });
   test("closing the player gives the focus back inside the dialog", async () => {
     await showModal("#modal");
