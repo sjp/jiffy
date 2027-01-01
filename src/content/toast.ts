@@ -15,9 +15,21 @@ import { createHost } from "./host";
 
 const HOST_Z_INDEX = "2147483647";
 
+// How far the toast keeps from the point it is about: to the side, above it, and
+// below it, which is further because the cursor hangs down from the point.
+const BESIDE_PX = 8;
+const ABOVE_PX = 6;
+const BELOW_PX = 22;
+/** How far it keeps from the edges of the screen. */
+const EDGE_PX = 4;
+
 const TOAST_CSS = `
   .toast {
     display: flex;
+    /* As wide as its text, up to the max-width it is given for the screen. */
+    box-sizing: border-box;
+    width: max-content;
+    overflow-wrap: anywhere;
     align-items: center;
     gap: 8px;
     font: 13px/1.4 system-ui, -apple-system, sans-serif;
@@ -26,9 +38,6 @@ const TOAST_CSS = `
     padding: 6px 10px;
     border-radius: 6px;
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
-    white-space: nowrap;
-    /* Sit just above-right of the click point, out from under the cursor. */
-    transform: translate(8px, -120%);
   }
   .cancel {
     /* The host has pointer-events: none so the toast never eats page clicks;
@@ -82,6 +91,22 @@ export interface Toast {
 }
 
 /**
+ * The part of the page on screen, in viewport coordinates. Pinching to zoom in
+ * leaves the viewport that `position: fixed` goes by as it was, and shows only a
+ * part of it.
+ */
+function visibleArea(): { left: number; top: number; width: number; height: number } {
+  const view = window.visualViewport;
+  // Missing in jsdom.
+  if (!view) return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+  return { left: view.offsetLeft, top: view.offsetTop, width: view.width, height: view.height };
+}
+
+/** `value` kept between the two; `min` wins where there isn't room for both. */
+const clamp = (value: number, min: number, max: number): number =>
+  Math.max(min, Math.min(value, max));
+
+/**
  * Show a toast anchored at viewport coordinates `clientX`/`clientY`. When
  * `onCancel` is given, a ✕ button is shown (used for the cancellable "Loading…"
  * state); clicking it dismisses the toast and invokes the callback. `img` is the
@@ -102,7 +127,6 @@ export function showToast(
     pointerEvents: "none",
     anchor: img,
   });
-  place(clientX, clientY);
 
   const box = document.createElement("div");
   box.className = "toast";
@@ -122,6 +146,38 @@ export function showToast(
   label.setAttribute("aria-atomic", "true");
   box.appendChild(label);
 
+  /**
+   * Put the toast just above and to the right of the point, or wherever near it
+   * there is room on screen. It is never put over the point if that can be helped:
+   * the second click of a double-click would land on the ✕.
+   */
+  const position = (): void => {
+    const view = visibleArea();
+    box.style.maxWidth = `${view.width - 2 * EDGE_PX}px`;
+    // A page with a transform on its <body> moves, and may scale, what `fixed` is
+    // measured from, so see where that is first.
+    place(0, 0);
+    const origin = box.getBoundingClientRect();
+    const scale = origin.width / box.offsetWidth || 1;
+    const { width, height } = origin;
+
+    const minLeft = view.left + EDGE_PX;
+    const minTop = view.top + EDGE_PX;
+    const maxLeft = view.left + view.width - EDGE_PX - width;
+    const maxTop = view.top + view.height - EDGE_PX - height;
+    let left = clamp(clientX + BESIDE_PX, minLeft, maxLeft);
+    let top = clientY - ABOVE_PX - height;
+    if (top < minTop) top = clientY + BELOW_PX;
+    if (top > maxTop) {
+      // No room above or below, as in a low frame: level with the point, then, and
+      // on its other side if need be.
+      top = clamp(clientY - height / 2, minTop, maxTop);
+      const before = clientX - BESIDE_PX - width;
+      if (left <= clientX && before >= minLeft) left = before;
+    }
+    place((left - origin.left) / scale, (top - origin.top) / scale);
+  };
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   let removed = false;
 
@@ -135,6 +191,7 @@ export function showToast(
   const set = (text: string, autoDismissMs?: number): void => {
     if (removed) return;
     label.textContent = text;
+    position(); // it depends on the size, and so on the text
     if (timer != null) clearTimeout(timer);
     timer = autoDismissMs != null ? setTimeout(dismiss, autoDismissMs) : undefined;
   };

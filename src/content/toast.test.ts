@@ -44,8 +44,9 @@ describe("a toast from creation to auto-dismiss", () => {
   test("creation anchors a fixed host at the point", () => {
     assert.equal(hosts().length, 1, "one toast host attached to <body>");
     assert.equal((host as HTMLElement).style.position, "fixed", "host is viewport-fixed");
-    assert.equal((host as HTMLElement).style.left, "120px", "anchored at clientX");
-    assert.equal((host as HTMLElement).style.top, "40px", "anchored at clientY");
+    toast.set("");
+    assert.equal((host as HTMLElement).style.left, "128px", "anchored to the right of clientX");
+    assert.equal((host as HTMLElement).style.top, "34px", "anchored above clientY");
     assert.equal((host as HTMLElement).style.pointerEvents, "none", "toast never eats clicks");
   });
 
@@ -83,6 +84,44 @@ describe("a toast from creation to auto-dismiss", () => {
     toast.set("late");
     assert.equal(hosts().length, 0, "set() after dismissal does not re-add a host");
   });
+});
+
+// jsdom lays nothing out, so a toast is given a size here: 10px to a character, and
+// 30px high. That is enough to see where it is put; smoke/ checks the real thing.
+test("each new text is kept on the part of the page that shows", () => {
+  const view = { offsetLeft: 100, offsetTop: 50, width: 400, height: 300 };
+  Object.defineProperty(window, "visualViewport", { value: view, configurable: true });
+  const placeAt = (x: number, y: number, ...texts: string[]): string[] => {
+    const shown = showToast(x, y);
+    const at = hosts().at(-1) as HTMLElement;
+    const box = at.shadowRoot!.querySelector<HTMLElement>(".toast")!;
+    const width = () => box.textContent.length * 10;
+    Object.defineProperty(box, "offsetWidth", { get: width });
+    box.getBoundingClientRect = () =>
+      ({
+        left: parseFloat(at.style.left),
+        top: parseFloat(at.style.top),
+        width: width(),
+        height: 30,
+      }) as DOMRect;
+    const spots = texts.map((text) => {
+      shown.set(text);
+      return `${at.style.left} ${at.style.top}`;
+    });
+    shown.dismiss();
+    return spots;
+  };
+  assert.deepEqual(placeAt(200, 200, "Loading"), ["208px 164px"], "above and to the right");
+  assert.deepEqual(placeAt(200, 60, "Loading"), ["208px 82px"], "below, with no room above");
+  assert.deepEqual(
+    placeAt(400, 200, "Loading", "Something longer"),
+    ["408px 164px", "336px 164px"],
+    "moved left once the text no longer fits",
+  );
+  view.height = 50;
+  assert.deepEqual(placeAt(200, 75, "Loading"), ["208px 60px"], "beside, with no room for either");
+  assert.deepEqual(placeAt(480, 75, "Loading"), ["402px 60px"], "on the other side at the edge");
+  delete (window as { visualViewport?: unknown }).visualViewport;
 });
 
 test("explicit dismiss() is idempotent and clears a pending timer", () => {

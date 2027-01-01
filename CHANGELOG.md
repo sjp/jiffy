@@ -200,6 +200,11 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   stay invisible, and on a page with no `<body>` at all they failed with an
   error.
 
+- Jiffy's messages stay on screen. "Loading…" and its ✕, or the reason an image
+  can't be played, were cut off when the click was near the top or the right edge
+  of the window. They now go below or beside the click when there is no room
+  above it, and a long one wraps in a narrow window.
+
 ### Security
 
 - A page can no longer read a frame saved with **Save frame…**. With access to

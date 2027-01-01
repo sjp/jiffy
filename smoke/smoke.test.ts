@@ -1726,6 +1726,150 @@ describe("an image that changes while it loads", () => {
   });
 });
 
+// Where a message ends up depends on how big its text is, and on what the browser
+// takes `position: fixed` to mean there.
+describe("a message beside the image", () => {
+  let page: Page;
+  let pageUrl: string;
+  const open = async (at: string): Promise<void> => {
+    pageUrl = `http://127.0.0.1:${port}${at}`;
+    page = await chrome!.newPage();
+    await page.goto(pageUrl, { waitUntil: "load" });
+  };
+  afterEach(() => page.close());
+
+  interface Shown {
+    text: string;
+    /** How far inside the part of the page on screen each of its edges is. */
+    insets: number[];
+    cancel: { x: number; y: number } | null;
+    /** Whether a click at the point would land on it. */
+    hit: boolean;
+  }
+  /** Wait for a message that says `text`, and say where it is. */
+  const message = async (text: string, x: number, y: number): Promise<Shown> => {
+    const shown = await page.waitForFunction(
+      (want, px, py) => {
+        for (const el of document.querySelectorAll("*")) {
+          const box = el.shadowRoot?.querySelector(".toast");
+          if (!box?.textContent.includes(want)) continue;
+          const r = box.getBoundingClientRect();
+          const view = window.visualViewport!;
+          const c = box.querySelector(".cancel")?.getBoundingClientRect();
+          return {
+            text: box.textContent,
+            insets: [
+              r.top - view.offsetTop,
+              view.offsetLeft + view.width - r.right,
+              view.offsetTop + view.height - r.bottom,
+              r.left - view.offsetLeft,
+            ],
+            cancel: c ? { x: c.x + c.width / 2, y: c.y + c.height / 2 } : null,
+            hit: document.elementFromPoint(px, py) === el,
+          };
+        }
+        return false;
+      },
+      { timeout: READY_MS },
+      text,
+      x,
+      y,
+    );
+    return (await shown.jsonValue()) as Shown;
+  };
+  const expectInside = ({ text, insets }: Shown): void =>
+    expect(Math.min(...insets), `${text} at ${insets.join()}`).toBeGreaterThanOrEqual(0);
+
+  /** Put the image over the whole of what can be seen. */
+  const COVER =
+    "img { position: fixed; inset: 0; width: 100% !important; height: 100% !important; }";
+  const WIDE = { width: 1000, height: 600 };
+  test.for([
+    { where: "the top left corner", view: WIDE, x: 3, y: 12 },
+    { where: "the top right corner", view: WIDE, x: 996, y: 12 },
+    { where: "the bottom right corner", view: WIDE, x: 996, y: 596 },
+    { where: "the right of a narrow window", view: { width: 130, height: 400 }, x: 120, y: 30 },
+    { where: "a low, wide frame", view: { width: 300, height: 50 }, x: 250, y: 25 },
+  ])("stays on screen at $where", async ({ view, x, y }) => {
+    await open("/swap");
+    await page.addStyleTag({ content: COVER });
+    await page.setViewport(view);
+    await armPick(worker, pageUrl);
+    await page.mouse.click(x, y);
+    const loading = await message("Loading…", x, y);
+    expectInside(loading);
+    expect(loading.hit, "a second click doesn't cancel it").toBe(false);
+    await page.mouse.click(loading.cancel!.x, loading.cancel!.y);
+    await page.waitForFunction(
+      () =>
+        ![...document.querySelectorAll("*")].some((el) => el.shadowRoot?.querySelector(".toast")),
+    );
+
+    // A longer text, in the place of a shorter one.
+    await page.evaluate(() => document.querySelector("img")!.setAttribute("src", "/missing.gif"));
+    await armPick(worker, pageUrl);
+    await page.mouse.click(x, y);
+    expectInside(await message("Couldn't load this image", x, y));
+  });
+
+  test("stays on screen when the page is zoomed by pinching", async () => {
+    await open("/swap");
+    await page.addStyleTag({ content: COVER });
+    await (await devtools(page)).send("Emulation.setPageScaleFactor", { pageScaleFactor: 2.5 });
+    const view = await page.evaluate(() => {
+      const { offsetLeft, offsetTop, width, height, scale } = window.visualViewport!;
+      return { right: offsetLeft + width, top: offsetTop, height, scale };
+    });
+    expect(view.scale).toBeGreaterThan(2);
+    await armPick(worker, pageUrl);
+    await page.evaluate(
+      (x, y) =>
+        document
+          .querySelector("img")!
+          .dispatchEvent(
+            new MouseEvent("click", { bubbles: true, detail: 1, clientX: x, clientY: y }),
+          ),
+      view.right - 4,
+      view.top + 4,
+    );
+    expectInside(await message("Loading…", 0, 0));
+  });
+
+  test("stays on screen in a dialog in the corner", async () => {
+    await open("/top-layer");
+    await page.evaluate(() => {
+      const dialog = document.querySelector<HTMLDialogElement>("#slow")!;
+      Object.assign(dialog.style, { margin: "0", inset: "0 0 auto auto" });
+      dialog.showModal();
+    });
+    const { x, y } = await page.evaluate(() => {
+      const r = document.querySelector("#slow img")!.getBoundingClientRect();
+      return { x: r.right - 3, y: r.top + 3 };
+    });
+    await armPick(worker, pageUrl);
+    await page.mouse.click(x, y);
+    const loading = await message("Loading…", x, y);
+    expectInside(loading);
+    expect(loading.hit).toBe(false);
+  });
+
+  // The transform makes <body> what a fixed position is measured from.
+  test("stays on screen in a page with a transform, scrolled", async () => {
+    await open("/?transformed");
+    await page.evaluate(() => {
+      window.scrollTo(0, 800);
+      document.querySelector("#remote")!.setAttribute("src", "/missing.gif");
+    });
+    const { x, y } = await page.evaluate(() => {
+      const r = document.querySelector("#remote")!.getBoundingClientRect();
+      return { x: r.x + 30, y: r.y + 30 };
+    });
+    await armPick(worker, pageUrl);
+    await page.mouse.click(x, y);
+    expectInside(await message("Couldn't load this image", x, y));
+  });
+});
+
 // A modal dialog, a popover and a fullscreen element paint above the whole page,
 // and a modal dialog makes the rest of it inert, so a player anywhere but inside
 // one would be unseen and out of reach. All of that is the browser's doing.
