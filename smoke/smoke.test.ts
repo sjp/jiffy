@@ -2121,6 +2121,39 @@ describe("an image in the top layer", () => {
     expect(await topPage.$$eval("#slow > div", (els) => els.length)).toBe(0);
   });
 
+  // Closing a dialog or popover is the browser's own doing, so keeping the key
+  // from the page isn't enough, and a key held down is pressed again and again.
+  test.for(["#modal", "#pop"])("Escape cancels a pick without closing %s", async (id) => {
+    await topPage.evaluate((sel) => {
+      const el = document.querySelector<HTMLElement>(sel)!;
+      if (el instanceof HTMLDialogElement) el.showModal();
+      else el.showPopover();
+      const heard: string[] = [];
+      Object.assign(window, { heard });
+      for (const type of ["keydown", "keyup"]) {
+        document.addEventListener(type, () => heard.push(type), true);
+      }
+    }, id);
+    const heard = (): Promise<string[]> =>
+      topPage.evaluate(() => (window as unknown as { heard: string[] }).heard);
+    const isArmed = (): Promise<boolean> =>
+      topPage.evaluate(() =>
+        [...document.querySelectorAll("style")].some((el) => el.textContent.includes("crosshair")),
+      );
+    await armPick(worker, topUrl);
+    expect(await isArmed()).toBe(true);
+    await topPage.keyboard.down("Escape");
+    expect(await isArmed(), "the pick is over").toBe(false);
+    await topPage.keyboard.down("Escape"); // held down
+    await topPage.keyboard.up("Escape");
+    expect(await heard()).toEqual([]);
+    expect(await isUp(id), "still open").toBe(true);
+
+    await topPage.keyboard.press("Escape");
+    expect(await heard()).toEqual(["keydown", "keyup"]);
+    expect(await isUp(id), "the next Escape closes it").toBe(false);
+  });
+
   test("goes away with its dialog, and comes back with it", async () => {
     await showModal("#modal");
     await pick(worker, topPage, topUrl, "#modal img");

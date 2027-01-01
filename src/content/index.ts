@@ -337,7 +337,7 @@ export function enterPickMode(): void {
   void ensurePlayer();
   showPickCursor();
   document.addEventListener("click", onPickClick, true);
-  document.addEventListener("keydown", onPickKey, true);
+  window.addEventListener("keydown", onPickKey, true);
   document.addEventListener("pointerdown", onPickPress, PRESS_OPTS);
   document.addEventListener("mousedown", onPickPress, PRESS_OPTS);
   document.addEventListener("touchstart", onPickTouchStart, TOUCH_OPTS);
@@ -355,7 +355,7 @@ export function exitPickMode(): void {
   picking = false;
   hidePickCursor();
   document.removeEventListener("click", onPickClick, true);
-  document.removeEventListener("keydown", onPickKey, true);
+  window.removeEventListener("keydown", onPickKey, true);
   document.removeEventListener("pointerdown", onPickPress, PRESS_OPTS);
   document.removeEventListener("mousedown", onPickPress, PRESS_OPTS);
   document.removeEventListener("touchstart", onPickTouchStart, TOUCH_OPTS);
@@ -475,8 +475,43 @@ function onPickClick(event: MouseEvent): void {
   void togglePlayer(img, event.clientX, event.clientY);
 }
 
+/** Keep `event` from the page, and from what the browser would do with it. */
+function consumeKey(event: KeyboardEvent): void {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+/**
+ * Escape ends the pick and nothing else. Left alone it would also close the
+ * lightbox the image is in: the page's own handler would, or the browser itself
+ * for a modal dialog or a popover, which only `preventDefault` on the `keydown`
+ * stops. On `window`, ahead of the page's listeners on the document.
+ */
 function onPickKey(event: KeyboardEvent): void {
-  if (event.key === "Escape") endPick();
+  if (event.key !== "Escape") return;
+  consumeKey(event);
+  endPick();
+  window.addEventListener("keydown", onRestOfEscape, true);
+  window.addEventListener("keyup", onRestOfEscape, true);
+  window.addEventListener("blur", forgetEscape);
+}
+
+/**
+ * The press that ended the pick isn't over until the key is let go: held down it
+ * repeats, each time as good as a new press to the page and the browser, and some
+ * pages act on the `keyup`. The next press is theirs again.
+ */
+function onRestOfEscape(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  if (event.type === "keyup" || event.repeat) consumeKey(event);
+  if (!event.repeat) forgetEscape();
+}
+
+/** Also for when the window loses the focus, and the `keyup` goes elsewhere. */
+function forgetEscape(): void {
+  window.removeEventListener("keydown", onRestOfEscape, true);
+  window.removeEventListener("keyup", onRestOfEscape, true);
+  window.removeEventListener("blur", forgetEscape);
 }
 
 const animatedMimeTypes = ["image/gif", "image/webp", "image/png", "image/apng", "image/avif"];
@@ -537,6 +572,7 @@ export function init(): () => void {
   return () => {
     browser.runtime.onMessage.removeListener(onMessage);
     exitPickMode();
+    forgetEscape();
     player?.teardownAll();
   };
 }

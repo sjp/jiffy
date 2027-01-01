@@ -129,6 +129,45 @@ test("escape exits pick mode", () => {
   assert.equal(isPicking(), false, "Escape exits pick mode");
 });
 
+// The page's lightbox would close too, and the browser closes a modal dialog or a
+// popover by itself unless the keydown is prevented.
+test("the Escape that ends a pick is kept from the page, and the next one isn't", () => {
+  const seen: string[] = [];
+  const spy = (event: Event) => seen.push(event.type);
+  for (const type of ["keydown", "keyup"]) document.addEventListener(type, spy, true);
+  /** Send a key event, and say whether it was prevented. */
+  const key = (type: string, repeat = false, name = "Escape") =>
+    !document.body.dispatchEvent(
+      new window.KeyboardEvent(type, { key: name, repeat, bubbles: true, cancelable: true }),
+    );
+
+  enterPickMode();
+  assert.equal(key("keydown", false, "a"), false, "other keys are the page's");
+  assert.deepEqual(seen.splice(0), ["keydown"]);
+  assert.equal(key("keydown"), true);
+  assert.equal(isPicking(), false);
+  assert.equal(key("keydown", true), true, "held down, it repeats");
+  assert.equal(key("keyup"), true);
+  assert.deepEqual(seen, [], "the page saw none of it");
+
+  assert.equal(key("keydown"), false, "the next press is the page's");
+  assert.equal(key("keyup"), false);
+  assert.deepEqual(seen.splice(0), ["keydown", "keyup"]);
+
+  // The keyup never came: the window lost the focus first, or another got it.
+  enterPickMode();
+  key("keydown");
+  window.dispatchEvent(new window.Event("blur"));
+  assert.equal(key("keyup"), false);
+  enterPickMode();
+  key("keydown");
+  seen.length = 0;
+  assert.equal(key("keydown"), false, "a new press, without the end of the last");
+  assert.equal(key("keyup"), false);
+  assert.deepEqual(seen, ["keydown", "keyup"]);
+  for (const type of ["keydown", "keyup"]) document.removeEventListener(type, spy, true);
+});
+
 test("clicking a non-image exits pick mode and the click isn't swallowed", () => {
   // Clicking something that isn't an image cancels too — and the click is left
   // alone (not swallowed) so a link still navigates.

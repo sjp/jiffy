@@ -204,6 +204,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   can't be played, were cut off when the click was near the top or the right edge
   of the window. They now go below or beside the click when there is no room
   above it, and a long one wraps in a narrow window.
+- `Esc` while choosing an image only cancels the choice. It also closed the
+  dialog or lightbox the image was in.
 
 ### Security
 
