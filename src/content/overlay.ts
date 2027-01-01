@@ -14,8 +14,9 @@
 import type { FrameSource } from "../engine/frameSource";
 import type { Engine } from "../engine/types";
 import { createHost } from "./host";
+import { mirrorStyle } from "./imageStyle";
 import { trackImageBox } from "./trackBox";
-import { boxWithin, overlayBox, parentElementOrHost } from "./transformBox";
+import { boxWithin, overlayBox } from "./transformBox";
 import type { OverlayBox } from "./transformBox";
 
 export interface Overlay {
@@ -29,56 +30,6 @@ const OVERLAY_Z_INDEX = "2147483646";
 
 // Far enough out that no shadow or outline reaches it.
 const CLIP_NOTHING = "-9999px";
-
-// Signatures of the transparency backdrop browsers paint on a transparent image
-// in a top-level image document, so we can preserve it (see getEffectiveBgColor):
-//   Firefox — a chrome:// noise PNG over a grey base (background: hsl(0,0%,90%) url(...))
-//   Chrome  — the bare grey base colour (background-color: hsl(0,0%,90%))
-// IMAGEDOC_BACKDROP is hsl(0,0%,90%) as getComputedStyle normalises it.
-const IMAGEDOC_NOISE = "imagedoc-lightnoise";
-const IMAGEDOC_BACKDROP = "rgb(230, 230, 230)";
-
-/**
- * Walk up the DOM from `el` and return the first non-transparent background
- * colour found. The canvas is mounted at the top of the document, so its
- * transparent pixels reveal the page background rather than the img's container
- * background; applying the effective colour as the canvas's CSS
- * background-color corrects this.
- *
- * `top` is the top-layer element `el` is in, if any. The canvas is then mounted in
- * there, over whatever is behind the image, and the page's own background isn't:
- * a lightbox without one of its own shows its backdrop.
- */
-function getEffectiveBgColor(el: Element, top: Element | null): string {
-  let node: Element | null = el;
-  while (node) {
-    const style = getComputedStyle(node);
-    // A directly-opened transparent image renders as a top-level image document
-    // whose UA sheet paints a light backdrop on the <img> itself (see the
-    // IMAGEDOC_* constants for the Firefox/Chrome signatures). We hide that <img>,
-    // so without preserving it the backdrop is lost and transparent frames fall
-    // through to the bare page. Firefox's noise PNG can't be loaded from a content
-    // script, but the shared flat grey base is a faithful stand-in — adopt that
-    // rather than bailing below on Firefox's background-image.
-    if (
-      node === el &&
-      (style.backgroundImage.includes(IMAGEDOC_NOISE) ||
-        style.backgroundColor === IMAGEDOC_BACKDROP)
-    ) {
-      return style.backgroundColor;
-    }
-    // Any ancestor with a background-image (gradient, texture; body/html included)
-    // can't be flattened to a single colour. Bail to '' so the canvas stays
-    // transparent and the real background shows through, rather than compositing
-    // the GIF over a wrong opaque colour found further up the tree.
-    if (style.backgroundImage !== "none") return "";
-    const color = style.backgroundColor;
-    if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent") return color;
-    if (node === top) return "";
-    node = top ? parentElementOrHost(node) : node.parentElement;
-  }
-  return "";
-}
 
 /**
  * Position a canvas exactly over `img` and blit the engine's current frame,
@@ -116,24 +67,15 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   canvas.width = source.width || img.naturalWidth;
   canvas.height = source.height || img.naturalHeight;
 
-  // Base styling; the size is set per-reposition. Copying the img's
-  // object-fit/position lets the canvas — a replaced element whose intrinsic size
-  // is its buffer — reproduce the page's fit/crop intent natively.
-  const computed = getComputedStyle(img);
+  // Base styling; the size, and everything the page's CSS gives the img, is set
+  // per-reposition. The canvas is a replaced element whose intrinsic size is its
+  // buffer, so it reproduces the page's fit and crop intent natively.
   Object.assign(canvas.style, {
     display: "block",
     margin: "0",
-    padding: "0",
-    border: "0",
     boxSizing: "border-box",
-    objectPosition: computed.objectPosition,
-    // The page's own rounding and clipping — a circular avatar, an image cut to
-    // a shape — apply to the img, not to a canvas sitting on top of it. Copying
-    // them keeps the playback the same shape as the picture it replaces; both
-    // resolve percentages against the element's own box, which is the img's.
-    borderRadius: computed.borderRadius,
-    clipPath: computed.clipPath,
   });
+  const syncStyle = mirrorStyle(img, canvas);
 
   // The canvas covers the img entirely; hide the original so transparent canvas
   // regions show the page background rather than the underlying image.
@@ -144,7 +86,7 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   // overwriting the page's value here, or having ours overwritten there and the
   // original animation showing through the canvas. Leaving `opacity` alone means
   // the page keeps it, and `reposition` can mirror whatever it currently is onto
-  // the canvas (see `syncOpacity`). An <img> whose inline `visibility` a page
+  // the canvas (see ./imageStyle). An <img> whose inline `visibility` a page
   // rewrites mid-playback is the same class of edge case, on a property almost
   // nothing scripts.
   //
@@ -158,24 +100,6 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
   mounted.shadow.appendChild(canvas);
 
   const ctx = canvas.getContext("2d");
-
-  /**
-   * Take the img's current opacity and fit onto the canvas.
-   *
-   * Read live rather than snapshotted at mount. The opacity is the one thing
-   * about the image that routinely changes underneath a player: a lazy-loader
-   * that fades its image in after `load` would otherwise leave the canvas stuck
-   * at the `opacity: 0` the pick caught it at, and a hover rule that dims the
-   * image would leave the canvas at full strength. The img's own opacity is
-   * untouched by us (see the visibility hide above), so this is the page's own
-   * current value. The fit changes when the image itself goes fullscreen, where
-   * the browser letterboxes it instead of stretching it.
-   */
-  const syncStyle = (): void => {
-    const { opacity, objectFit } = getComputedStyle(img);
-    canvas.style.opacity = opacity;
-    canvas.style.objectFit = objectFit;
-  };
 
   /**
    * How much of `box`, placed inside `container`, can show without giving the
@@ -199,9 +123,6 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
       height: Math.max(0, Math.min(box.height, container.scrollHeight - box.top)),
     };
   };
-
-  /** The top-layer element the background colour was worked out for. */
-  let backgroundFor: Element | null | undefined;
 
   /**
    * Lay the host over the img's current border-box, and mirror whatever CSS
@@ -227,10 +148,6 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
     mounted.host.style.transform = box.transform;
     mounted.place(box.left, box.top);
     syncStyle();
-    if (backgroundFor !== top) {
-      canvas.style.backgroundColor = getEffectiveBgColor(img, top);
-      backgroundFor = top;
-    }
   };
 
   // Bumped on every draw request, so a bitmap that arrives after a newer frame

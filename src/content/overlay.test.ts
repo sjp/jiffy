@@ -5,8 +5,8 @@
 // (see engine/frameSource). That makes drawing order something the overlay has
 // to manage: a frame that arrives after a newer one was requested must be
 // dropped, and nothing may paint after teardown. Those are what this covers;
-// positioning and background detection are geometry the jsdom canvas can't
-// meaningfully exercise.
+// positioning is geometry the jsdom canvas can't meaningfully exercise, and
+// imageStyle.test.ts has what the canvas takes from the image's CSS.
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
 

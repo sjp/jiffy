@@ -87,6 +87,15 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ### Fixed
 
+- An image keeps its look while it plays. Its border and padding used to
+  disappear, with the picture stretched over them, and so did its shadow,
+  outline, filter, mask and background image; pixel art shown with
+  `image-rendering: pixelated` turned blurry. Changes to any of these while the
+  player is up, such as a filter that goes away when the pointer is over the
+  image's card, are followed too. A mask or filter that refers to an SVG element
+  in the page (`url(#…)`) is still left out.
+- A transparent animation shows whatever is behind it on the page, as the image
+  does, instead of a box in the nearest background colour.
 - An image in a modal dialog, a popover or a fullscreen element, such as a
   lightbox, can be played. The browser draws those above everything else on the
   page, so the player, the pick outline and Jiffy's messages were hidden behind

@@ -125,6 +125,10 @@ still work while the bar has focus. The same list is on the bar itself: press
   transform or a perspective can't be matched that way, so the player covers
   the rectangle the image takes up on screen instead, upright, and won't line
   up with the tilted image.
+- **SVG effects defined in the page aren't applied.** The player takes on the
+  image's own border, padding, shadow, filter, mask and so on, but not a filter,
+  mask or clip path that refers to an SVG element in the page (`url(#…)`), which
+  the browser can't find from inside the player. The image plays without it.
 - **No controls while an image itself is fullscreen.** When a page makes just the
   image fullscreen, rather than something around it, browsers leave no place for
   the player bar. The animation stays as it was, and the bar is back when you
