@@ -160,6 +160,29 @@ test("a CSS transition or animation on the chain repositions", () => {
   card.remove();
 });
 
+// A carousel slides for a while, and says nothing between the start and the end.
+test("a transition is followed on every frame until it is over", () => {
+  const track = document.createElement("div");
+  document.body.appendChild(track);
+  let running: object[] = [{ transitionProperty: "transform", playState: "running" }];
+  track.getAnimations = () => running as Animation[];
+  const { calls, stop } = setup(track);
+  track.dispatchEvent(new window.Event("transitionrun", { bubbles: true }));
+  for (let frame = 0; frame < 3; frame++) flushFrame();
+  assert.equal(calls(), 4, "once a frame");
+  // An animation may well run for ever.
+  running = [{ animationName: "glow", playState: "running" }];
+  for (let frame = 0; frame < 3; frame++) flushFrame();
+  assert.equal(calls(), 5, "until there is no transition any more");
+  running = [{ transitionProperty: "opacity", playState: "running" }];
+  track.dispatchEvent(new window.Event("transitionrun", { bubbles: true }));
+  flushFrame();
+  stop();
+  flushFrame();
+  assert.equal(calls(), 6, "and no longer than the player is up");
+  track.remove();
+});
+
 // A `:hover` rule without a transition changes the image's look and fires nothing
 // but these on the element that is hovered.
 test("the pointer entering or leaving something around the image repositions", () => {
@@ -224,6 +247,19 @@ test("a transition inside a shadow tree is heard", () => {
   inner.dispatchEvent(new window.Event("transitionend", { bubbles: true }));
   flushFrame();
   assert.equal(calls(), 2, "a transition inside a web component repositions");
+  stop();
+  host.remove();
+});
+
+// Nor does a scroll event, so the listener on window doesn't hear it.
+test("a pane scrolling inside a shadow tree is heard", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const pane = host.attachShadow({ mode: "open" }).appendChild(document.createElement("div"));
+  const { calls, stop } = setup(pane);
+  pane.dispatchEvent(new window.Event("scroll"));
+  flushFrame();
+  assert.equal(calls(), 2, "a pane in a web component repositions");
   stop();
   host.remove();
 });

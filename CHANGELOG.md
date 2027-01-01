@@ -94,6 +94,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   player is up, such as a filter that goes away when the pointer is over the
   image's card, are followed too. A mask or filter that refers to an SVG element
   in the page (`url(#…)`) is still left out.
+- The player slides along with a carousel that moves in a transition, instead of
+  waiting where it was and jumping to the end. It also follows a pane that
+  scrolls inside a web component.
 - An image in a faded container, such as a dimmed card or a slide that fades in
   and out, plays as faded as the image was, and follows the fade. It used to play
   at full strength, even over a container the page had hidden with `opacity: 0`.
