@@ -157,6 +157,9 @@ function assertFrameMatches(actual: unknown, i: number, label: string): void {
   }
 }
 
+/** Bring an index past either end back into range. */
+const wrap = (i: number): number => (i + FRAME_COUNT) % FRAME_COUNT;
+
 test("the keyframe path matches the reference over every access pattern", async () => {
   for (const interval of [2, 4, 8, 16, 64]) {
     const source = await build(interval);
@@ -169,6 +172,11 @@ test("the keyframe path matches the reference over every access pattern", async 
     const scrub = Array.from({ length: 60 }, () => rand(FRAME_COUNT));
     // A frame asked for twice in a row must come back identical (cache hit).
     const repeats = forward.flatMap((i) => [i, i]);
+    // Looping in reverse, a seek in the middle of it, and stepping back and
+    // forth: what the frames kept while going backwards have to survive.
+    const reverseLoops = [...reverse, ...reverse, ...reverse.slice(0, 9), 20, 19, 18, 3, 2, 1];
+    const reverseSkips = [...reverse, ...reverse].filter((_, n) => n % 3 === 0);
+    const wobble = forward.flatMap((i) => [i, i - 1, i - 2, i - 3, i - 1, i + 2].map(wrap));
 
     const orders: Array<[string, number[]]> = [
       ["forward", forward],
@@ -176,6 +184,9 @@ test("the keyframe path matches the reference over every access pattern", async 
       ["pingpong", pingpong],
       ["scrub", scrub],
       ["repeats", repeats],
+      ["reverse loops", reverseLoops],
+      ["reverse with skips", reverseSkips],
+      ["wobble", wobble],
     ];
     for (const [name, order] of orders) {
       for (const i of order) {
@@ -192,6 +203,13 @@ test("the keyframe path matches the reference over every access pattern", async 
       for (const i of order) {
         assertFrameMatches(await copyImage(i), i, `interval ${interval} ${name} (withImage)`);
       }
+    }
+    // Asked for all at once, as when a frame is exported while others are on
+    // their way to the player, each caller still gets its own frame.
+    const burst = reverse.map((i) => Promise.all([copyImage(i), copyFrame(painted, i)]));
+    for (const [n, pair] of (await Promise.all(burst)).entries()) {
+      for (const frame of pair)
+        assertFrameMatches(frame, reverse[n]!, `interval ${interval} burst`);
     }
     painted.close();
 
@@ -242,6 +260,40 @@ test("playing forwards copies no frame, even when it skips some", async () => {
     assert.equal(work.copies, 0, `every ${stride} frames`);
     source.close();
   }
+});
+
+// Each frame of an interval is a replay from the keyframe, so frame by frame the
+// 15 after it would take 120 patches backwards.
+test("playing backwards replays an interval in halves, not once per frame", async () => {
+  const source = await build(16);
+  const show = (order: number[]) =>
+    countWork(async () => {
+      for (const i of order) await source.withImage(i, () => {});
+    });
+  const interval = Array.from({ length: 15 }, (_, n) => 15 - n);
+  assert.deepEqual(
+    await show(interval),
+    { copies: 15, patches: 15 + 14 + 13 + 5 },
+    "a seek, the two steps that show it's going backwards, and what they left",
+  );
+  // Round again from the last frame: nothing is copied or replayed twice. Frame
+  // 24 is 8 steps from its keyframe, and 15 and 7 start the halves of the first.
+  const all = Array.from({ length: FRAME_COUNT }, (_, n) => FRAME_COUNT - 1 - n);
+  await show([0]);
+  assert.deepEqual(await show(all), { copies: 23, patches: 8 + 15 + 7 }, "looping in reverse");
+  source.close();
+});
+
+test("a seek or a single step back copies only the frame asked for", async () => {
+  const source = await build(16);
+  const show = (i: number) => countWork(async () => source.withImage(i, () => {}));
+  assert.deepEqual(await show(15), { copies: 1, patches: 15 }, "a seek");
+  assert.deepEqual(await show(14), { copies: 1, patches: 14 }, "one step back");
+  assert.deepEqual(await show(24), { copies: 0, patches: 8 }, "a scrub forwards");
+  assert.deepEqual(await show(10), { copies: 1, patches: 10 }, "a seek back");
+  assert.deepEqual(await show(9), { copies: 1, patches: 9 }, "one step back from there");
+  assert.deepEqual(await show(12), { copies: 0, patches: 3 }, "and forwards again");
+  source.close();
 });
 
 test("keyframes really are the only bitmaps retained", async () => {

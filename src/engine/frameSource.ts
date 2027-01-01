@@ -21,7 +21,9 @@
 // frame, instead of zero; the overlay then draws straight from the work canvas.
 // Seeks cost up to `KEYFRAME_INTERVAL` patch draws. A small LRU keeps frames
 // reached by a seek or going backwards, so going over the same neighbourhood
-// again stays cheap.
+// again stays cheap. Going backwards would replay the same steps again for each
+// frame, so the frames a replay passes are kept in that LRU too: with room for
+// half an interval, an interval takes two replays instead of one per frame.
 //
 // The module is split along the seam between those two costs. `buildFrameSource`
 // is the one-off compositing pass — the expensive, blocking part — and returns
@@ -542,8 +544,11 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
     compositor.restoreSnapshot = restores.get(key) ?? null;
   };
 
-  /** Bring the work canvas to frame `i`, replaying as few steps as possible. */
-  const advanceTo = async (i: number): Promise<void> => {
+  /**
+   * Bring the work canvas to frame `i`, replaying as few steps as possible.
+   * `passed` gets to copy each frame drawn on the way.
+   */
+  const advanceTo = async (i: number, passed?: (j: number) => Promise<void>): Promise<void> => {
     const key = Math.floor(i / keyframeInterval) * keyframeInterval;
     // Playing forwards, the canvas is already on frame i-1 — just step it once.
     // Anything else (a seek, reverse) rewinds to the nearest keyframe first.
@@ -554,6 +559,7 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
       for (let j = compositor.cursor + 1; j <= i; j++) {
         compositor.applyDispose(j - 1);
         await compositor.drawStep(j);
+        if (passed && j < i) await passed(j);
       }
     } catch (err) {
       // A half-drawn frame leaves the canvas in a state no cursor describes.

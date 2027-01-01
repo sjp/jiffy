@@ -239,3 +239,139 @@ test("skipping a few frames forwards is still playing", async () => {
   near.close();
   snapshots.restore();
 });
+
+/**
+ * A 1x1 source of 40 frames that, like a replay, draws every frame from 0 up to
+ * the one asked for. `onDraw` runs as each lands on the canvas. `live` holds the
+ * bitmaps taken and not closed since; `restore()` puts `createImageBitmap` back.
+ */
+function buildReplay(onDraw: (j: number) => void = () => {}) {
+  const canvas = new FakeOffscreenCanvas(1, 1);
+  const real = globalThis.createImageBitmap;
+  const taken: FakeImageBitmap[] = [];
+  globalThis.createImageBitmap = async (image: ImageBitmapSource) => {
+    const bitmap = await real(image);
+    taken.push(asFakeBitmap(bitmap));
+    return bitmap;
+  };
+  const source = createCachedSource({
+    width: 1,
+    height: 1,
+    frameCount: 40,
+    canvas: canvas as unknown as OffscreenCanvas,
+    produce: async (i, passed) => {
+      for (let j = 0; j <= i; j++) {
+        canvas.data.fill(j + 1);
+        onDraw(j);
+        if (j < i) await passed?.(j);
+      }
+    },
+    cacheSize: 4,
+  });
+  return {
+    source,
+    live: () => taken.filter((bitmap) => !bitmap.closed),
+    resident: () => Array.from({ length: 40 }, (_, i) => i).filter((i) => source.isResident(i)),
+    restore: () => {
+      globalThis.createImageBitmap = real;
+    },
+  };
+}
+const shade = (image: ImageBitmap | OffscreenCanvas): number => {
+  const fake = image as unknown as FakeImageBitmap;
+  assert.ok(!fake.closed, "what is lent is open");
+  return fake.data[0]!;
+};
+
+test("going backwards keeps the frames passed on the way, within the cache", async () => {
+  let most = 0;
+  const { source, live, resident, restore } = buildReplay(() => {
+    most = Math.max(most, live().length);
+  });
+  for (const i of [20, 19]) assert.equal(await source.withImage(i, shade), i + 1);
+  assert.deepEqual(resident(), [19, 20], "one step back may be a seek, and keeps nothing more");
+
+  assert.equal(await source.withImage(18, shade), 19);
+  assert.deepEqual(resident(), [15, 16, 17, 18], "the second keeps what the cache has room for");
+  for (const i of [17, 16, 15]) {
+    const lent = source.withImage(i, shade);
+    assert.equal(lent, i + 1, `frame ${i} is there already, with its own pixels`);
+  }
+  // A frame kept before is kept on, not copied again or evicted by the others.
+  assert.equal(await source.withBitmap(14, shade), 15);
+  assert.deepEqual(resident(), [11, 12, 13, 14]);
+  assert.equal(most, 4, "and never more than the cache holds");
+
+  // Turning round or seeking ends it.
+  await source.withImage(30, shade);
+  await source.withImage(29, shade);
+  assert.deepEqual(resident(), [13, 14, 29, 30], "a seek keeps only its own frame");
+
+  source.close();
+  assert.equal(live().length, 0, "close releases every frame kept");
+  restore();
+});
+
+test("a frame kept earlier isn't evicted by the replay that passes it", async () => {
+  const { source, resident, restore } = buildReplay();
+  for (const i of [7, 20, 11, 10]) await source.withImage(i, shade);
+  assert.deepEqual(resident(), [7, 10, 11, 20]);
+  await source.withImage(9, shade);
+  assert.deepEqual(resident(), [6, 7, 8, 9]);
+  source.close();
+  restore();
+});
+
+test("frames kept so far can be shown while the replay goes on", async () => {
+  const shown: number[] = [];
+  const { source, restore } = buildReplay((j) => {
+    // Frame 17 is being drawn, and 16 has been kept.
+    if (j === 17 && source.isResident(16)) shown.push(source.withImage(16, shade) as number);
+  });
+  for (const i of [20, 19]) await source.withImage(i, shade);
+  assert.deepEqual(shown, []);
+  assert.equal(await source.withImage(18, shade), 19, "the frame asked for is still the right one");
+  assert.deepEqual(shown, [17]);
+  source.close();
+  restore();
+});
+
+test("closing or failing partway through a replay leaves nothing behind", async () => {
+  let at: (() => void) | undefined;
+  const drawn: number[] = [];
+  const { source, live, restore } = buildReplay((j) => {
+    drawn.push(j);
+    if (j === 17) at?.();
+  });
+  for (const i of [20, 19]) await source.withImage(i, shade);
+  at = () => {
+    throw new Error("decode failed");
+  };
+  await assert.rejects(async () => source.withImage(18, shade), /decode failed/);
+  assert.equal(source.withImage(16, shade), 17, "a frame kept before the failure is good");
+  at = undefined;
+  assert.equal(await source.withImage(14, shade), 15, "and the next replay works");
+
+  for (const i of [30, 20, 19]) await source.withImage(i, shade);
+  at = () => source.close();
+  drawn.length = 0;
+  let painted = false;
+  await assert.rejects(
+    async () => source.withImage(18, () => void (painted = true)),
+    /closed/,
+    "a source closed partway rejects",
+  );
+  assert.ok(!painted, "and lends nothing");
+  assert.equal(drawn.at(-1), 17, "the replay stops there");
+  assert.equal(live().length, 0, "a copy in progress at the time is released too");
+  restore();
+});
+
+test("a source that passes no frames copies only what it did before", async () => {
+  const { source } = build();
+  const snapshots = countBitmaps();
+  for (const i of [3, 2, 1, 0]) await source.withImage(i, () => {});
+  assert.equal(snapshots.count, 4, "one frame each, whichever way it plays");
+  snapshots.restore();
+  source.close();
+});

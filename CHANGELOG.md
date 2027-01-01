@@ -64,6 +64,11 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   That is half the copying per frame, and no allocation, which matters most for
   large animations. Except for AVIF, it holds when playback skips frames too,
   at a high speed or to keep up with the clock.
+- Playing a GIF, WebP or APNG backwards, in reverse or the backward half of
+  ping-pong, takes about a quarter of the work. Each frame used to be rebuilt
+  from the nearest stored one, drawing most of the same frames again every time;
+  the frames drawn on the way are now kept until their turn comes. Large
+  animations play more smoothly in reverse, and use no more memory.
 - In Chrome, an animation whose frames never revert to the one before is
   composited with the browser's normal, hardware-accelerated canvas rather than
   a software one, which makes each frame cheaper to draw.

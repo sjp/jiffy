@@ -15,8 +15,13 @@ export interface CachedSourceOptions {
   frameCount: number;
   /** The work canvas `produce` draws onto; each frame is snapshotted from it. */
   canvas: OffscreenCanvas;
-  /** Bring `canvas` to frame `i`. Calls never overlap. */
-  produce: (i: number) => Promise<void>;
+  /**
+   * Bring `canvas` to frame `i`. Calls never overlap. Given `passed`, a source
+   * that draws earlier frames on the way to `i` awaits it with each one's index
+   * while that frame is on the canvas, in order, and gives up if it rejects. A
+   * source that reaches `i` some other way can ignore it.
+   */
+  produce: (i: number, passed?: (j: number) => Promise<void>) => Promise<void>;
   /**
    * A bitmap the source already holds for frame `i` (a keyframe), returned
    * as-is without going through the cache or the queue.
@@ -49,6 +54,12 @@ export interface CachedSourceOptions {
  * request: a seek, a scrub back or reverse play, where coming back to it is
  * likely. Playback that runs fast or falls behind skips frames, and the copies
  * would cost it most just then, so a step can be up to `forwardReach` frames.
+ *
+ * Playing backwards, the frames wanted next are the ones `produce` passes on its
+ * way to this one, so those that fit in the cache are kept as well. Otherwise
+ * every frame would start over from the same place to get one frame less far.
+ * It takes two steps back in a row to count as that: a single one may be a seek,
+ * which shouldn't pay for copies of frames nobody asked for.
  */
 export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   const { width, height, frameCount, canvas, produce, resident, onClose } = opts;
@@ -63,6 +74,14 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
    * The first request is a seek, wherever it lands.
    */
   let previous = -Infinity;
+  /** How many requests in a row, up to the previous one, have each been a step back. */
+  let stepsBack = 0;
+
+  /** Make a cached frame the last to be evicted. */
+  const touch = (i: number, bitmap: ImageBitmap): void => {
+    cache.delete(i);
+    cache.set(i, bitmap);
+  };
 
   const remember = (i: number, bitmap: ImageBitmap): void => {
     cache.set(i, bitmap);
@@ -73,6 +92,26 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
     }
   };
 
+  /** Copy the frame on the canvas into the cache. Rejects once the source is closed. */
+  const snapshot = async (i: number): Promise<ImageBitmap> => {
+    const fresh = await createImageBitmap(canvas);
+    if (closed) {
+      fresh.close();
+      throw new Error(closedMessage);
+    }
+    remember(i, fresh);
+    return fresh;
+  };
+
+  /** Keep frame `j`, passed on the way to `i`, if it will still be cached by then. */
+  const keepPassed = async (j: number, i: number): Promise<void> => {
+    if (closed) throw new Error(closedMessage);
+    if (j <= i - cacheSize) return;
+    const hit = cache.get(j);
+    if (hit) touch(j, hit);
+    else await snapshot(j);
+  };
+
   // Every render shares the one work canvas, so they must not interleave.
   // Chaining them onto a queue keeps a burst of seeks correct (and in order)
   // without any locking.
@@ -81,28 +120,25 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   /**
    * Queue frame `i` to be produced and lent: the work canvas itself with
    * `lendCanvas`, otherwise a bitmap of it. `keep` caches a bitmap of the
-   * frame, and has to be set when that bitmap is what's lent.
+   * frame, and has to be set when that bitmap is what's lent. `backwards` also
+   * keeps the frames passed on the way.
    */
   const render = <R>(
     i: number,
     borrow: (image: ImageBitmap | OffscreenCanvas) => R,
     lendCanvas: boolean,
     keep: boolean,
+    backwards: boolean,
   ): Promise<R> => {
     const result = queue.then(async () => {
       if (closed) throw new Error(closedMessage);
       // The queue may have produced it while we were waiting our turn.
       const hit = cache.get(i);
       if (hit) return borrow(hit);
-      await produce(i);
+      await produce(i, backwards ? (j) => keepPassed(j, i) : undefined);
       if (closed) throw new Error(closedMessage);
       if (!keep) return borrow(canvas);
-      const fresh = await createImageBitmap(canvas);
-      if (closed) {
-        fresh.close();
-        throw new Error(closedMessage);
-      }
-      remember(i, fresh);
+      const fresh = await snapshot(i);
       // Hand the frame over inside this step, before anything else can run: a
       // later render resolving first could otherwise evict and close the
       // bitmap, or draw another frame onto the canvas, in the gap before the
@@ -117,6 +153,17 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   const clampIndex = (index: number): number =>
     Math.min(Math.max(Math.trunc(index), 0), frameCount - 1);
 
+  /**
+   * Whether going from the previous request to frame `i` is a step back: to a
+   * frame near enough that the cache could hold both. In reverse that includes
+   * wrapping round from the start to the end, unless `i` is nearer forwards.
+   */
+  const isStepBack = (i: number): boolean => {
+    if (i < previous) return previous - i < cacheSize;
+    const around = previous + frameCount - i;
+    return stepsBack > 0 && around < cacheSize && around < i - previous;
+  };
+
   /** Lend frame `index` from wherever it already is, or queue a render. */
   const lend = <R>(
     index: number,
@@ -125,16 +172,17 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
   ): R | Promise<R> => {
     const i = clampIndex(index);
     const forwards = i > previous && i - previous <= forwardReach;
+    // Asking for the same frame again doesn't change direction.
+    if (i !== previous) stepsBack = isStepBack(i) ? stepsBack + 1 : 0;
     previous = i;
     const own = resident?.(i);
     if (own) return borrow(own);
     const hit = cache.get(i);
     if (hit) {
-      cache.delete(i); // re-insert → most recently used
-      cache.set(i, hit);
+      touch(i, hit);
       return borrow(hit);
     }
-    return render(i, borrow, lendCanvas, !lendCanvas || !forwards);
+    return render(i, borrow, lendCanvas, !lendCanvas || !forwards, stepsBack > 1);
   };
 
   return {
