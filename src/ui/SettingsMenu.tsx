@@ -163,6 +163,7 @@ export function SettingsMenu({
         <button
           type="button"
           class="menu-row menu-back"
+          role="menuitem" // a menu may hold nothing else, and its rows are counted
           aria-label="Back"
           tabIndex={roving(0)}
           onClick={() => setOpenId(null)}

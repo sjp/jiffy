@@ -70,6 +70,14 @@ describe("an options entry opens a sub-panel and sets its value", () => {
     const checked = radios().filter((r) => r.getAttribute("aria-checked") === "true");
     assert.equal(checked.length, 1, "exactly one option is checked");
     assert.match(checked[0]!.textContent ?? "", /Normal/, "Normal is checked");
+
+    const menu = container.querySelector('[role="menu"]')!;
+    assert.equal(menu.getAttribute("aria-label"), "Speed", "the sub-panel is named for its entry");
+    assert.deepEqual(
+      Array.from(menu.children, (row) => row.getAttribute("role")),
+      ["menuitem", "menuitemradio", "menuitemradio", "menuitemradio"],
+      "every row is a menu item, the back header included",
+    );
   });
 
   test("choosing an option reports it and returns to the main panel", async () => {
@@ -280,6 +288,20 @@ describe("the menu follows menu keyboard semantics", () => {
     await key("ArrowLeft");
     assert.equal(navBox.querySelector('[role="menuitemradio"]'), null, "ArrowLeft returns to main");
     assert.match(focusedText(), /Speed/, "…onto the row the sub-panel was opened from");
+  });
+
+  test("the back header is a row like the others", async () => {
+    await key("ArrowRight"); // from Speed
+    await key("Home");
+    const back = focused();
+    assert.equal(back?.getAttribute("aria-label"), "Back", "Home goes to the back header");
+    assert.deepEqual(tabStops(), [back], "which is then the only tab stop");
+    await key("ArrowUp");
+    assert.match(focusedText(), /2×/, "ArrowUp wraps from it to the last choice");
+    await key("ArrowDown");
+    assert.equal(focused(), back, "and ArrowDown back to it");
+    await act(() => back.click());
+    assert.match(focusedText(), /Speed/, "picking it lands on the row that opened the sub-panel");
   });
 
   // A row with no sub-panel has nothing to enter, so the key is left alone.

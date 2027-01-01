@@ -1568,6 +1568,38 @@ describe("the accessibility tree", () => {
     await pressControl(page, "Pause");
     await expect.poll(() => button("Play")).toBeDefined();
   });
+
+  test("lists every row of the menu as a menu item", async () => {
+    /** The open menu, then its rows with the one that has the focus starred. */
+    const menu = async (): Promise<string[]> => {
+      const node = await findControl(page, (n) => attr(n, "role") === "menu");
+      if (!node) return [];
+      return (await axNodes(page, node))
+        .filter((ax) => /^(menu|button)/.test(ax.role))
+        .map(({ role, name, states }) => {
+          const checked = "checked" in states ? ` ${String(states["checked"])}` : "";
+          return `${role} ${name}${checked}${states["focused"] ? " *" : ""}`;
+        });
+    };
+    await pressControl(page, "Settings");
+    const main = [
+      "menu Settings",
+      "menuitemcheckbox Loop true",
+      "menuitemcheckbox Reverse false",
+      "menuitemcheckbox Ping Pong false",
+      "menuitem Speed Normal",
+      "menuitem Copy frame",
+      "menuitem Save frame…",
+      "menuitem Keyboard shortcuts",
+    ];
+    const withFocusOn = (rows: string[], i: number): string[] =>
+      rows.map((row, at) => (at === i ? `${row} *` : row));
+    await expect.poll(menu).toEqual(withFocusOn(main, 1));
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+    await expect.poll(menu).toEqual(withFocusOn(main, 4));
+    await page.keyboard.press("Escape");
+    await expect.poll(menu).toEqual([]);
+  });
 });
 
 // Jiffy styles what it adds with `<style>` elements, and whether a page's CSP

@@ -148,6 +148,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   plays and pauses with the focus on the bar itself or the scrubber.
 - Screen readers announce the play button as just "Pause" while the animation
   plays. They used to say "Pause, pressed", which sounds as if it were paused.
+- The **Back** row in the ⚙ menu's lists of choices is a menu item to screen
+  readers, like the rows around it. Some could skip it or count the rows wrong.
 - Holding `Space` down on the player bar plays or pauses once, instead of
   switching back and forth until the key is let go.
 - The ⚙ menu opens downwards when the player bar is too near the top of the
