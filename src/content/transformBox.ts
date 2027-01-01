@@ -227,8 +227,10 @@ const UNTRANSFORMABLE = new Set([
 /**
  * Whether transforms on an ancestor of the image have any effect. Not for the
  * image itself: that is a replaced element, which can be transformed inline too.
+ *
+ * Exported for ./imageStyle, as what has no effect makes no stacking context.
  */
-function isTransformable(node: Element, style: CSSStyleDeclaration): boolean {
+export function isTransformable(node: Element, style: CSSStyleDeclaration): boolean {
   // SVG elements aren't laid out as CSS boxes, and `inline` is only what their
   // `display` says by default.
   if (style.display !== "contents" && node.namespaceURI === SVG_NAMESPACE) return true;

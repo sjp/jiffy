@@ -5,7 +5,7 @@
 // same computed values, a canvas lays its picture out inside its padding and
 // borders, fits it, clips it and filters it exactly as the img does.
 import type { HostPlace } from "./host";
-import { parentElementOrHost } from "./transformBox";
+import { isTransformable, parentElementOrHost } from "./transformBox";
 
 /**
  * What is copied from the img, as computed; its opacity isn't, as that takes more
@@ -121,14 +121,20 @@ export function shownOpacity(img: Element, place: HostPlace): number {
 const ISOLATING_CONTAIN = /\b(paint|layout|strict|content)\b/;
 const ISOLATING_WILL_CHANGE =
   /(^|[\s,])(transform|translate|rotate|scale|perspective|opacity|filter|backdrop-filter|clip-path|mask|mask-image|mix-blend-mode|isolation|position|z-index)(?=$|[\s,])/;
+// Chrome goes by these alone on an inline element.
+const INLINE_ISOLATING_WILL_CHANGE = /(^|[\s,])(opacity|filter|backdrop-filter)(?=$|[\s,])/;
 
 /** Whether `value` is anything but `initial`; jsdom leaves some of them blank. */
 const isSet = (value: string | undefined, initial = "none"): boolean =>
   value !== undefined && value !== "" && value !== initial;
 
-/** Whether an element makes a stacking context, which its content blends within. */
-function isolates(style: CSSStyleDeclaration, parentDisplay: string): boolean {
-  return (
+/**
+ * Whether an element with a box makes a stacking context, which its content blends
+ * within. An inline one does for the properties that apply to it, so not for a
+ * transform, and not for the promise of one in `will-change`.
+ */
+function isolates(node: Element, style: CSSStyleDeclaration, parentDisplay: string): boolean {
+  if (
     style.position === "fixed" ||
     style.position === "sticky" ||
     // z-index does nothing without positioning, except on a flex or grid item.
@@ -137,17 +143,17 @@ function isolates(style: CSSStyleDeclaration, parentDisplay: string): boolean {
     isSet(style.opacity, "1") ||
     isSet(style.mixBlendMode, "normal") ||
     isSet(style.isolation, "auto") ||
-    [
-      style.transform,
-      style.translate,
-      style.rotate,
-      style.scale,
-      style.perspective,
-      style.filter,
-      style.backdropFilter,
-      style.clipPath,
-      style.maskImage,
-    ].some((value) => isSet(value)) ||
+    [style.filter, style.backdropFilter, style.clipPath, style.maskImage].some((value) =>
+      isSet(value),
+    )
+  ) {
+    return true;
+  }
+  if (!isTransformable(node, style)) return INLINE_ISOLATING_WILL_CHANGE.test(style.willChange);
+  return (
+    [style.transform, style.translate, style.rotate, style.scale, style.perspective].some((value) =>
+      isSet(value),
+    ) ||
     ISOLATING_CONTAIN.test(style.contain) ||
     ISOLATING_WILL_CHANGE.test(style.willChange)
   );
@@ -174,9 +180,10 @@ export function hostBlendMode(img: Element, top: Element | null): string {
   while (node !== top && (node = parentElementOrHost(node)) !== null) {
     if (node === document.documentElement) break;
     const style = getComputedStyle(node);
+    if (style.display === "contents") continue; // no box: no background or context either
     if (isSet(style.backgroundImage) || isSet(style.backgroundColor, "rgba(0, 0, 0, 0)")) break;
     const parent = parentElementOrHost(node);
-    if (node === top || isolates(style, parent ? getComputedStyle(parent).display : "")) {
+    if (node === top || isolates(node, style, parent ? getComputedStyle(parent).display : "")) {
       return "normal";
     }
   }

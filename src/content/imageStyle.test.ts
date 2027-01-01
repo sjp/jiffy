@@ -182,6 +182,26 @@ describe("hostBlendMode", () => {
     const item = box("z-index: 1", box("display: flex"));
     assert.equal(hostBlendMode(styled(MULTIPLY, item), null), "normal", "it has on a flex item");
   });
+  test.each(["transform: translateX(5px)", "rotate: 5deg", "contain: paint", "will-change: scale"])(
+    "ignores { %s } on an inline element, where it has no effect",
+    (css) => {
+      const inline = box(`display: inline; ${css}`);
+      assert.equal(hostBlendMode(styled(MULTIPLY, inline), null), "multiply");
+    },
+  );
+  test.each(["opacity: 0.9", "filter: blur(1px)", "isolation: isolate", "will-change: opacity"])(
+    "is normal within an inline element with { %s }",
+    (css) => {
+      const inline = box(`display: inline; ${css}`);
+      assert.equal(hostBlendMode(styled(MULTIPLY, inline), null), "normal");
+    },
+  );
+  test("passes over an element with no box, whatever its style", () => {
+    const css = "display: contents; isolation: isolate; background: #fff";
+    assert.equal(hostBlendMode(styled(MULTIPLY, box(css)), null), "multiply");
+    const moved = box(css, box("transform: translateX(5px)"));
+    assert.equal(hostBlendMode(styled(MULTIPLY, moved), null), "normal");
+  });
   test("looks no further than the top-layer element around the image", () => {
     const top = box("", box("background: #fff"));
     assert.equal(hostBlendMode(styled(MULTIPLY, top), top), "normal");

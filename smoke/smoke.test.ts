@@ -2275,6 +2275,32 @@ describe("an image the page has styled", () => {
     await expectSame(before, "with the player", 1);
   });
 
+  // Nor does it tell which elements keep the image from blending with the card:
+  // those that are a stacking context. Two of these are.
+  test.for([
+    { around: '<a style="transform: translateX(5px)">' },
+    { around: '<a style="translate: 5px">' },
+    { around: '<a style="rotate: 5deg">' },
+    { around: '<a style="scale: 1.5">' },
+    { around: '<a style="perspective: 200px">' },
+    { around: '<a style="contain: paint">' },
+    { around: '<a style="will-change: transform">' },
+    {
+      around: '<div style="display: contents; isolation: isolate; filter: brightness(1)">',
+    },
+    {
+      around:
+        '<div style="transform: translateX(5px)"><p style="display: contents; background: red">',
+    },
+    { around: '<a style="filter: brightness(1)">' },
+  ])("blends the same within $around", async ({ around }) => {
+    await addCss("#pic { display: inline; mix-blend-mode: multiply; }");
+    await putInside(around);
+    const before = await shoot();
+    await pickAlone();
+    await expectSame(before, "with the player");
+  });
+
   // The card has no background here, as the page's own colour has to show through
   // the faded image and nothing else.
   test.for([

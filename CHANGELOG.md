@@ -102,7 +102,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   at, so a turned image got an upright player over the whole rectangle around it.
 - An image in a link or other inline element that has a transform or perspective
   gets a player that fits it. Browsers ignore those on inline elements, but the
-  player was turned and sized as if they applied.
+  player was turned and sized as if they applied. An image with a blend mode in
+  such a link keeps blending with the page, too.
 - A transparent animation shows whatever is behind it on the page, as the image
   does, instead of a box in the nearest background colour.
 - An image in a modal dialog, a popover or a fullscreen element, such as a
