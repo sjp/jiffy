@@ -578,10 +578,19 @@ async function sampleImage(
  * How many pixels differ between two screenshots, and the first that does. The
  * slack is for smoothing, along curved edges and in a picture that is stretched,
  * which needn't come out the same to the last digit.
+ *
+ * `reach` is how many pixels away a colour may come from. An edge at an angle is
+ * smoothed differently for a canvas than for an image, all along its length, but
+ * never beyond the colours right beside it.
  */
-function compareShots(page: Page, before: string, after: string): Promise<[number, string]> {
+function compareShots(
+  page: Page,
+  before: string,
+  after: string,
+  reach = 0,
+): Promise<[number, string]> {
   return page.evaluate(
-    async (shots) => {
+    async (shots, near) => {
       const [a, b] = await Promise.all(
         shots.map(async (b64) => {
           const img = new Image();
@@ -600,12 +609,28 @@ function compareShots(page: Page, before: string, after: string): Promise<[numbe
         const is = Array.from(b!.data.subarray(i, i + 3));
         if (was.every((value, channel) => Math.abs(value - is[channel]!) <= 24)) continue;
         const at = i / 4;
+        const low = [...was];
+        const high = [...was];
+        for (let dy = -near; dy <= near; dy++) {
+          for (let dx = -near; dx <= near; dx++) {
+            const x = (at % a!.width) + dx;
+            const y = Math.floor(at / a!.width) + dy;
+            if (x < 0 || y < 0 || x >= a!.width || y >= a!.height) continue;
+            for (let channel = 0; channel < 3; channel++) {
+              const value = a!.data[(y * a!.width + x) * 4 + channel]!;
+              low[channel] = Math.min(low[channel]!, value);
+              high[channel] = Math.max(high[channel]!, value);
+            }
+          }
+        }
+        if (is.every((v, channel) => v >= low[channel]! - 24 && v <= high[channel]! + 24)) continue;
         first ||= `at ${at % a!.width},${Math.floor(at / a!.width)}: ${was.join()} became ${is.join()}`;
         count++;
       }
       return [count, first] as [number, string];
     },
     [before, after],
+    reach,
   );
 }
 
@@ -1758,13 +1783,20 @@ describe("an image in the top layer", () => {
 
   // Turned half round, the halves of the picture swap sides. A canvas turned
   // twice would have them the right way round again.
-  test("is turned once in a dialog that is turned and scrolled", async () => {
+  test.for([
+    { how: "transform", css: "" },
+    { how: "rotate and scale", css: "#turned { transform: none; rotate: 180deg; scale: 0.9; }" },
+  ])("is turned once in a dialog that is scrolled, and turned with $how", async ({ css }) => {
+    if (css) await topPage.addStyleTag({ content: css });
     await showModal("#turned");
     await pick(worker, topPage, topUrl, "#turned img");
     expectFrame(await sampleImage(topPage, "#turned img"), 1, "frame 0, turned round");
     await topPage.evaluate(() => document.querySelector("#turned")!.scrollBy(0, 60));
     await settled();
-    expectFrame(await sampleImage(topPage, "#turned img"), 1, "after scrolling");
+    for (const down of [0.1, 0.6]) {
+      const sample = await sampleImage(topPage, "#turned img", topPage, down);
+      expectFrame(sample, 1, `after scrolling, ${down} of the way down`);
+    }
   });
   test("covers the image in a dialog tipped in 3D", async () => {
     await showModal("#tipped");
@@ -2029,8 +2061,8 @@ describe("an image the page has styled", () => {
       ((el.getRootNode() as ShadowRoot).host as HTMLElement).style.opacity = "0";
     });
   }
-  async function expectSame(before: string, what: string): Promise<void> {
-    const [count, first] = await compareShots(page, before, await shoot());
+  async function expectSame(before: string, what: string, reach = 0): Promise<void> {
+    const [count, first] = await compareShots(page, before, await shoot(), reach);
     // A curved border can come out a pixel or two different where its corners meet.
     expect(count, `${what}: ${count} pixels differ, ${first}`).toBeLessThan(20);
   }
@@ -2130,12 +2162,69 @@ describe("an image the page has styled", () => {
       css: `padding: 10px 20px 30px 40px; border: 6px solid #0f0; background: #fff;
         box-shadow: 10px 20px #000; transform: rotate(90deg) scale(0.5);`,
     },
-  ])("looks the same with $what", async ({ css, gif }) => {
+    {
+      what: "rotate, scale and translate as well as a transform",
+      reach: 1,
+      css: `border-radius: 40px 0; rotate: 30deg; scale: -0.8 0.5;
+        translate: 20px 10px; transform: rotate(20deg) skewX(10deg);`,
+    },
+    {
+      what: "rotate and scale on the elements around it",
+      reach: 1,
+      css: `border-radius: 40px 0; scale: 0.8; }
+        .card { rotate: 20deg; scale: 0.7 -0.9; } body { rotate: -5deg;`,
+    },
+    { what: "half a turn about an upright axis", css: "rotate: y 180deg; border-radius: 90px 0;" },
+  ])("looks the same with $what", async ({ css, gif, reach }) => {
     if (gif) await useGif(gif);
     await addCss(`#pic { ${css} }`);
     const before = await shoot();
     await pickAlone();
-    await expectSame(before, "with the player");
+    await expectSame(before, "with the player", reach);
+  });
+
+  // The corner of the box around a turned image is outside the image itself.
+  test.for(["rotate: 45deg;", "transform: rotate(45deg);"])(
+    "leaves the page showing beside an image with %s",
+    async (css) => {
+      await addCss(`.card { background: none; padding: 90px; } #pic { ${css} }`);
+      const spots: Spot[] = [
+        [0.03, 0.03],
+        [0.97, 0.03],
+        [0.03, 0.97],
+        [0.97, 0.97],
+      ];
+      const grey = spots.map((): Rgb => [128, 128, 128]);
+      expect(await sampleSpots(page, "#pic", spots), "before the pick").toEqual(grey);
+      await pickAlone();
+      expect(await sampleSpots(page, "#pic", spots), "with the player").toEqual(grey);
+    },
+  );
+
+  test("follows a class that turns and scales it, at once or in a transition", async () => {
+    await addCss(`.turned { rotate: 30deg; scale: 0.6 -0.8; }
+      .slowly { transition: rotate 0.2s, scale 0.2s; }`);
+    const setClass = (selector: string, name: string): Promise<void> =>
+      page.evaluate(
+        async (sel, cls) => {
+          const el = document.querySelector(sel)!;
+          el.setAttribute("class", cls);
+          await Promise.all(el.getAnimations().map((animation) => animation.finished));
+        },
+        selector,
+        name,
+      );
+    const upright = await shoot();
+    await setClass("#pic", "turned");
+    const turned = await shoot();
+    await setClass("#pic", "");
+    await pickAlone();
+    await setClass("#pic", "turned");
+    await expectSame(turned, "turned at once", 1);
+    await setClass("#pic", "slowly");
+    await expectSame(upright, "after turning back in a transition");
+    await setClass("#pic", "slowly turned");
+    await expectSame(turned, "after turning in a transition", 1);
   });
 
   // A mask that can't be found hides everything.
