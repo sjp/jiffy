@@ -160,7 +160,7 @@ off there or in your browser's extension settings at any time:
 Even with that access, Jiffy won't use it to reach somewhere the page itself
 couldn't: an image on `localhost`, a private address (`10.x`, `192.168.x`, …) or
 an intranet name (`nas.local`, `router.lan`, …) is fetched on a page's behalf
-only when that page is on such a host too.
+only when that page is on such a host too, or is a local file.
 
 ## Privacy
 

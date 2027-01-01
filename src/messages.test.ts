@@ -135,7 +135,7 @@ const run = async (url: string, opts: StreamFetchGifOptions = {}): Promise<Fetch
   const events: FetchGifEvent[] = [];
   await streamFetchGif(url, (event) => events.push(event), {
     // The private-network guard needs a page; tests that care pass their own.
-    pageUrl: "https://page.example/",
+    page: { url: "https://page.example/" },
     ...opts,
   });
   return events;
@@ -269,7 +269,7 @@ test("a public page can't reach a private network", async () => {
 test("a page already on a private network keeps working", async () => {
   stub(async () => fakeResponse({ bytes: new Uint8Array([4]) }));
   const fromIntranet = await run("http://10.1.2.3/a.gif", {
-    pageUrl: "http://10.1.2.4/index.html",
+    page: { url: "http://10.1.2.4/index.html" },
   });
   assert.deepEqual(payload(fromIntranet), [4], "private page may fetch its own network");
   // …and a public host is fine from anywhere.
@@ -311,9 +311,16 @@ test("a redirect's final URL is checked before any of the body is read", async (
   );
   assert.deepEqual(payload(await run("https://cdn.example.com/a.gif")), [5], "public redirect ok");
 
+  // A public page's frame has no host in its URL, which must not let it through.
+  stub(async () => fakeResponse({ url: "http://10.0.0.9/a.gif", bytes: new Uint8Array([8]) }));
+  const framed = await run("https://public.example/a.gif", {
+    page: { origin: "https://page.example", url: "about:srcdoc" },
+  });
+  assert.match(errorOf(framed), /Refusing to fetch/, "public srcdoc frame, private redirect");
+
   // A private page may be redirected within its own network.
   stub(async () => fakeResponse({ url: "http://10.0.0.9/a.gif", bytes: new Uint8Array([6]) }));
-  const local = await run("http://10.0.0.8/a.gif", { pageUrl: "http://10.0.0.2/" });
+  const local = await run("http://10.0.0.8/a.gif", { page: { url: "http://10.0.0.2/" } });
   assert.deepEqual(payload(local), [6], "private page, private redirect target");
 
   // An empty response.url carries no redirect, so the requested URL stands.
@@ -377,7 +384,7 @@ test("the caller hanging up aborts the fetch, silently", async () => {
   const hangup = new AbortController();
   const events: FetchGifEvent[] = [];
   const pending = streamFetchGif("http://example.com/slow.gif", (e) => events.push(e), {
-    pageUrl: "https://page.example/",
+    page: { url: "https://page.example/" },
     signal: hangup.signal,
   });
   hangup.abort();

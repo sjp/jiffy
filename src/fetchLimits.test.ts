@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 
-import { test } from "vitest";
+import { describe, test } from "vitest";
 
 import {
   assertImageContentType,
@@ -15,6 +15,7 @@ import {
   isPrivateHost,
   readCappedChunks,
 } from "./fetchLimits.ts";
+import type { RequestingPage } from "./fetchLimits.ts";
 
 test("isPrivateHost counts what only this network can reach as private", () => {
   for (const host of [
@@ -124,19 +125,83 @@ test("the near misses either side of each private range stay public", () => {
   }
 });
 
-const reach = (url: string, pageUrl?: string) => () =>
-  assertReachableFromPage(new URL(url), pageUrl);
+const reach = (url: string, page?: RequestingPage) => () =>
+  assertReachableFromPage(new URL(url), page);
 
 test("assertReachableFromPage refuses a private target unless the page is local too", () => {
-  assert.throws(reach("http://10.0.0.1/a.gif", "https://example.com/"), /Refusing to fetch/);
-  assert.throws(reach("http://10.0.0.1/a.gif"), /Refusing to fetch/, "no sender = treat as public");
-  assert.throws(reach("http://10.0.0.1/a.gif", "not a url"), /Refusing to fetch/);
-  assert.doesNotThrow(
-    reach("http://10.0.0.1/a.gif", "http://10.0.0.2/"),
-    "private page, private target",
-  );
-  assert.doesNotThrow(reach("http://10.0.0.1/a.gif", "file:///home/me/x.html"), "local file page");
-  assert.doesNotThrow(reach("https://cdn.example.com/a.gif", "https://example.com/"));
+  const target = "http://10.0.0.1/a.gif";
+  assert.throws(reach(target, { url: "https://example.com/" }), /Refusing to fetch/);
+  assert.throws(reach(target), /Refusing to fetch/, "no sender = treat as public");
+  assert.throws(reach(target, {}), /Refusing to fetch/, "nothing known = treat as public");
+  assert.throws(reach(target, { url: "not a url" }), /Refusing to fetch/);
+  assert.doesNotThrow(reach(target, { url: "http://10.0.0.2/" }), "private page, private target");
+  assert.doesNotThrow(reach(target, { url: "file:///home/me/x.html" }), "local file page");
+  assert.doesNotThrow(reach("https://cdn.example.com/a.gif", { url: "https://example.com/" }));
+});
+
+// The origins here are the ones Chromium reports for each kind of frame.
+describe("who counts as a private page", () => {
+  const target = "http://192.168.1.1/a.gif";
+
+  test("a frame with no host of its own is judged by the origin it inherited", () => {
+    for (const url of ["about:srcdoc", "about:blank", "blob:http://whoever.example/1b2b-21592"]) {
+      for (const origin of ["https://example.com", "http://public.test:8080"]) {
+        assert.throws(reach(target, { origin, url }), /Refusing/, `${url} made by ${origin}`);
+      }
+      for (const origin of ["http://10.0.0.2", "http://localhost:8080", "http://wiki", "file://"]) {
+        assert.doesNotThrow(reach(target, { origin, url }), `${url} made by ${origin}`);
+      }
+    }
+  });
+
+  test("an opaque origin is public, whatever the URL says", () => {
+    for (const url of [
+      "about:srcdoc",
+      "about:blank",
+      "data:text/html,hi",
+      "blob:null/5b191737-3049",
+      "blob:http://10.0.0.2/5b191737-3049",
+      "https://example.com/frame.html",
+      "http://10.0.0.2/frame.html",
+      undefined,
+    ]) {
+      assert.throws(reach(target, { origin: "null", url }), /Refusing/, `sandboxed ${url}`);
+    }
+  });
+
+  // Firefox gives a file: page the origin "null", and Chrome "file://".
+  test("a local file is private under either browser's origin for it", () => {
+    const url = "file:///home/me/x.html";
+    for (const origin of ["null", "file://", undefined]) {
+      assert.doesNotThrow(reach(target, { origin, url }), `file: page with origin ${origin}`);
+    }
+  });
+
+  test("the origin wins over a URL that disagrees", () => {
+    assert.throws(
+      reach(target, { origin: "https://example.com", url: "http://10.0.0.2/" }),
+      /Refusing/,
+    );
+    assert.throws(reach(target, { origin: "", url: "http://10.0.0.2/" }), /Refusing/);
+  });
+
+  test("without an origin, only a URL with a host of its own can be private", () => {
+    assert.doesNotThrow(reach(target, { url: "http://10.0.0.2/" }));
+    for (const url of [
+      "about:srcdoc",
+      "about:blank",
+      "data:text/html,hi",
+      "blob:https://example.com/1b2b-21592",
+      "https://example.com/",
+    ]) {
+      assert.throws(reach(target, { url }), /Refusing/, `${url} with no origin`);
+    }
+  });
+
+  // An extension's ID looks like a single-label intranet name.
+  test("only web origins are judged by host", () => {
+    assert.throws(reach(target, { origin: "chrome-extension://abcdefghijklmnop" }), /Refusing/);
+  });
 });
 
 // The forms the URL parser rewrites must still be caught after parsing.
@@ -149,14 +214,18 @@ test("the forms the URL parser rewrites are still refused after parsing", () => 
     "http://198.18.0.1/a.gif",
     "http://224.0.0.1/a.gif",
   ]) {
-    assert.throws(reach(url, "https://example.com/"), /Refusing to fetch/, `${url} refused`);
+    assert.throws(
+      reach(url, { url: "https://example.com/" }),
+      /Refusing to fetch/,
+      `${url} refused`,
+    );
   }
 });
 
 test("a public name with a trailing dot and a data: URL are reachable", () => {
-  assert.doesNotThrow(reach("https://example.com./a.gif", "https://example.com/"));
+  assert.doesNotThrow(reach("https://example.com./a.gif", { url: "https://example.com/" }));
   // data: has no host to judge and carries its bytes inline.
-  assert.doesNotThrow(reach("data:image/gif;base64,AAAA", "https://example.com/"));
+  assert.doesNotThrow(reach("data:image/gif;base64,AAAA", { url: "https://example.com/" }));
 });
 
 test("assertImageContentType allows images and byte streams and refuses the rest", () => {

@@ -62,7 +62,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Browser, detectBrowserPlatform, install, resolveBuildId } from "@puppeteer/browsers";
 import puppeteer, {
@@ -80,6 +80,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dist = path.join(root, "dist-chrome");
 const cache = path.join(root, "node_modules/.cache");
 const extDir = path.join(cache, "jiffy-smoke-ext");
+const localPage = path.join(cache, "jiffy-smoke-local.html");
 const fixtures = path.join(root, "src/test/fixtures");
 const downloadsDir = path.join(cache, "jiffy-smoke-downloads");
 const browsersDir = path.join(cache, "jiffy-browsers");
@@ -196,6 +197,30 @@ const FORMATS_HTML = `<!doctype html>
 </html>
 `;
 
+/** A name that isn't private, for a page on the public web. Chrome is told to resolve it here. */
+const PUBLIC_HOST = "public.test";
+
+/**
+ * A page whose image sits in a frame written inline, and so with no URL of its
+ * own to say whose it is. `/framed` is that page, `/framed?sandbox` the same with
+ * the frame sandboxed. The image is on a loopback name either way, and is
+ * asked for with the page's own host in the query, to tell the requests apart.
+ */
+function framedHtml(src: string, sandboxed: boolean): string {
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Jiffy framed fixture</title></head>
+<body>
+  <iframe ${sandboxed ? 'sandbox="allow-scripts"' : ""} width="600" height="400"
+    srcdoc='<img id="framed" width="${IMG_W}" height="${IMG_H}" src="${src}" alt="framed">'></iframe>
+</body>
+</html>
+`;
+}
+
+/** Requests for the GIF made by a script of some kind rather than an `<img>`. */
+const gifFetches: { query: string; origin: string | undefined }[] = [];
+
 /**
  * Serve the fixture on 127.0.0.1 and the GIF on both loopback names. No CORS
  * header is sent, which is what makes the cross-origin image a real test of the
@@ -211,6 +236,9 @@ async function startServer(): Promise<{ server: Server; port: number }> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
     if (url.pathname === "/cat.gif") {
+      if (req.headers["sec-fetch-dest"] === "empty") {
+        gifFetches.push({ query: url.search, origin: req.headers.origin });
+      }
       res.writeHead(200, { "content-type": "image/gif", "cache-control": "no-store" });
       res.end(Buffer.from(GIF));
       return;
@@ -237,6 +265,15 @@ async function startServer(): Promise<{ server: Server; port: number }> {
     if (url.pathname === "/csp.css") {
       res.writeHead(200, { "content-type": "text/css" });
       res.end(CSP_CSS);
+      return;
+    }
+    if (url.pathname === "/framed") {
+      const { port } = server.address() as AddressInfo;
+      // The other loopback name from the private page's, so that page's own
+      // fetch is refused as well and both need the background's.
+      const src = `http://localhost:${port}/cat.gif?${url.hostname}`;
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(framedHtml(src, url.searchParams.has("sandbox")));
       return;
     }
     if (url.pathname === "/") {
@@ -273,7 +310,10 @@ async function stageExtension(port: number): Promise<Manifest> {
     JSON.stringify(
       {
         ...manifest,
-        host_permissions: [`http://127.0.0.1:${port}/*`, `http://localhost:${port}/*`],
+        host_permissions: [
+          ...["127.0.0.1", "localhost", PUBLIC_HOST].map((host) => `http://${host}:${port}/*`),
+          "file:///*",
+        ],
       },
       null,
       2,
@@ -695,6 +735,7 @@ beforeAll(async () => {
       // Containers and CI runners have no user namespace to sandbox into, and
       // /dev/shm is routinely too small for Chrome's default shared memory use.
       "--no-sandbox",
+      `--host-resolver-rules=MAP ${PUBLIC_HOST} 127.0.0.1`,
       "--disable-dev-shm-usage",
     ],
   });
@@ -1142,5 +1183,53 @@ describe("WebP and APNG", () => {
   });
   test("the formats page logged no uncaught errors", () => {
     expect(seen.pageErrors).toEqual([]);
+  });
+});
+
+// A frame written inline reports `about:srcdoc` as its URL, whoever wrote it, so
+// what the background may fetch for it turns on the origin Chrome supplies.
+describe("an image on this computer, in a srcdoc frame", () => {
+  /** Pick the framed image, and say what the frame showed for it. */
+  async function pickFramed(pageUrl: string): Promise<"plays" | "refused"> {
+    const page = await chrome!.newPage();
+    await page.goto(pageUrl, { waitUntil: "load" });
+    const frame = await (await page.$("iframe"))!.contentFrame();
+    await armPick(worker, pageUrl);
+    await frame.click("#framed");
+    const outcome = await frame.waitForFunction(
+      () => {
+        const img = document.querySelector<HTMLElement>("#framed")!;
+        if (img.style.getPropertyValue("visibility") === "hidden") return "plays";
+        const toasts = [...document.querySelectorAll("*")].map(
+          (el) => el.shadowRoot?.querySelector(".toast")?.textContent ?? "",
+        );
+        return toasts.some((text) => text.includes("Couldn't load this image")) && "refused";
+      },
+      { timeout: READY_MS, polling: 50 },
+    );
+    return (await outcome.jsonValue()) || "refused";
+  }
+  /** The background's requests for the image: a frame's own carry the frame's origin. */
+  const fromBackground = (from: string) =>
+    gifFetches.filter(
+      ({ query, origin }) => query === `?${from}` && !/^(http:|null)/.test(origin ?? ""),
+    );
+
+  // Shows the two refusals below are the guard's doing, not the frame's.
+  test("plays when a page on this computer made the frame", async () => {
+    expect(await pickFramed(`http://127.0.0.1:${port}/framed`)).toBe("plays");
+    expect(fromBackground("127.0.0.1")).toHaveLength(1);
+  });
+  test("plays when a local file made the frame", async () => {
+    await writeFile(localPage, framedHtml(`http://localhost:${port}/cat.gif?file`, false));
+    expect(await pickFramed(pathToFileURL(localPage).href)).toBe("plays");
+    expect(fromBackground("file")).toHaveLength(1);
+  });
+  test.for([
+    { kind: "frame", query: "" },
+    { kind: "sandboxed frame", query: "?sandbox" },
+  ])("is not requested for a public page's $kind", async ({ query }) => {
+    expect(await pickFramed(`http://${PUBLIC_HOST}:${port}/framed${query}`)).toBe("refused");
+    expect(fromBackground(PUBLIC_HOST)).toEqual([]);
   });
 });

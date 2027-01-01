@@ -197,23 +197,58 @@ export function isPrivateHost(hostname: string): boolean {
 }
 
 /**
+ * The page or frame that asked for a fetch: the part of the browser's
+ * `MessageSender` the private-network guard reads. Declared here because the
+ * Firefox typings leave out `origin`, which every supported browser supplies.
+ */
+export interface RequestingPage {
+  readonly origin?: string | undefined;
+  readonly url?: string | undefined;
+}
+
+/**
+ * May `page` send the background to private hosts? Only if it is on one itself,
+ * or is a local file.
+ *
+ * It is judged by its origin, because a frame's URL often doesn't say who wrote
+ * it: a `srcdoc` frame is `about:srcdoc` whether a public page or an intranet
+ * one made it, and likewise `about:blank` and `blob:`. Those frames carry their
+ * creator's origin. An opaque origin (`"null"`: a sandboxed frame, or a `data:`
+ * one) could be anybody's, so it counts as public, whatever the URL.
+ *
+ * The exception is a `file:` URL, whose origin is `"null"` in Firefox and
+ * `file://` in Chrome. It is trusted by the URL, which only a local file has: a
+ * web page can't embed one, so nothing it sandboxes can pass for one. A hostless
+ * frame made by a local file has Chrome's `file://` origin to go by; in Firefox
+ * it looks just like a sandboxed frame, so there it counts as public.
+ *
+ * Without an origin the URL's own host decides, and a page with neither is
+ * public. The tab's URL is deliberately not consulted: the top page may be
+ * private while the frame asking was made by a public one embedded in it.
+ */
+function isPrivatePage({ origin, url }: RequestingPage): boolean {
+  if (url != null && URL.parse(url)?.protocol === "file:") return true;
+  const own = URL.parse(origin ?? url ?? "");
+  if (own == null) return false; // "null", missing or unparseable
+  if (own.protocol === "file:") return true;
+  // Only these have a host to judge; an empty one must not read as private.
+  return (own.protocol === "http:" || own.protocol === "https:") && isPrivateHost(own.hostname);
+}
+
+/**
  * Guard the background tier against being used as a proxy into the user's
  * private network. The page hands Jiffy the URL; a page on the public web that
  * points an <img> at `http://10.0.0.5/report.gif` could never read those bytes
  * itself, and the background fetch must not read them on its behalf. A page
  * that is *already* on a private host keeps working — it can reach its own
- * network anyway.
+ * network anyway (see `isPrivatePage`).
  *
  * Only http(s) is checked: `data:` carries its bytes inline and has no host.
  */
-export function assertReachableFromPage(url: URL, pageUrl: string | undefined): void {
+export function assertReachableFromPage(url: URL, page: RequestingPage | undefined): void {
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   if (!isPrivateHost(url.hostname)) return;
-  try {
-    if (pageUrl != null && isPrivateHost(new URL(pageUrl).hostname)) return;
-  } catch {
-    // Unparseable sender URL — treat the page as public and refuse.
-  }
+  if (page != null && isPrivatePage(page)) return;
   throw new PrivateAddressError(url.hostname);
 }
 

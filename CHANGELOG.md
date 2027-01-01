@@ -150,6 +150,10 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   as well now. So are names ending in `.internal`, `.home.arpa` or `.lan`, and
   the IPv6 forms 6to4 (when the address inside is private), local-use NAT64
   (`64:ff9b:1::/48`) and site-local (`fec0::/10`).
+- A public page can no longer get round that check by putting the image in a
+  frame written inline (`<iframe srcdoc="…">`) or otherwise without an address
+  of its own. Such a frame used to be trusted like a local file; it is now
+  treated as the site that made it, and a sandboxed frame as a public page.
 - An image on a public site that redirects to your local network or this
   computer is refused before any of it is read, so Jiffy no longer passes those
   bytes back to the page. The request itself still reaches the private address,

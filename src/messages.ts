@@ -37,6 +37,7 @@ import {
   MAX_BYTES,
   readCappedChunks,
 } from "./fetchLimits";
+import type { RequestingPage } from "./fetchLimits";
 
 /** Name of the port the content script opens for one image fetch. */
 export const FETCH_PORT = "jiffy-fetch";
@@ -192,9 +193,13 @@ const CHUNK_BYTES = 4 * 1024 * 1024;
  * carries no redirect information, so it is judged as the requested URL, which
  * has already passed.
  */
-function assertFinalUrlReachable(response: Response, url: string, pageUrl: string | undefined) {
+function assertFinalUrlReachable(
+  response: Response,
+  url: string,
+  page: RequestingPage | undefined,
+) {
   try {
-    assertReachableFromPage(new URL(response.url || url), pageUrl);
+    assertReachableFromPage(new URL(response.url || url), page);
   } catch (err) {
     void response.body?.cancel().catch(() => {});
     throw err;
@@ -202,8 +207,8 @@ function assertFinalUrlReachable(response: Response, url: string, pageUrl: strin
 }
 
 export interface StreamFetchGifOptions {
-  /** URL of the page that asked, for the private-network guard (`port.sender.url`). */
-  pageUrl?: string;
+  /** The page that asked, for the private-network guard (`port.sender`). */
+  page?: RequestingPage | undefined;
   /** Aborts the transfer — wired to the port disconnecting. */
   signal?: AbortSignal;
   maxBytes?: number;
@@ -222,7 +227,7 @@ export async function streamFetchGif(
   url: string,
   post: (event: FetchGifEvent) => void,
   {
-    pageUrl,
+    page,
     signal,
     maxBytes = MAX_BYTES,
     timeoutMs = FETCH_TIMEOUT_MS,
@@ -241,11 +246,11 @@ export async function streamFetchGif(
     if (!isAllowedUrl(url, BACKGROUND_SCHEMES)) {
       throw new Error("Refusing to fetch a non-http(s)/data URL");
     }
-    assertReachableFromPage(new URL(url), pageUrl);
+    assertReachableFromPage(new URL(url), page);
     // `force-cache` reuses whatever the browser already downloaded for the page
     // instead of paying for the bytes a second time.
     const response = await fetch(url, { cache: "force-cache", signal: controller.signal });
-    assertFinalUrlReachable(response, url, pageUrl);
+    assertFinalUrlReachable(response, url, page);
     if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
     assertImageContentType(response);
     assertDeclaredSize(response, maxBytes);

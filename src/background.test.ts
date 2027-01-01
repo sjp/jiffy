@@ -42,7 +42,7 @@ class FakePort {
 
   constructor(
     readonly name: string,
-    readonly sender?: { url?: string },
+    readonly sender?: { origin?: string; url?: string; tab?: { url?: string } },
   ) {}
 
   readonly onMessage = {
@@ -209,7 +209,7 @@ test("the fetch port streams the bytes back", async () => {
   assert.equal(fetched.length, 1, "a second request on the same port is ignored");
 });
 
-// The page's origin is passed through for the private-network guard.
+// The sender is passed through for the private-network guard.
 // A public page must not use the background as a proxy into the user's own
 // network...
 test("a public page can't reach a private target", async () => {
@@ -226,7 +226,7 @@ test("a public page can't reach a private target", async () => {
   );
 });
 // ...but a page already on a private host can reach its own network, and the
-// only thing that tells the two apart is `port.sender.url` being passed on.
+// only thing that tells the two apart is `port.sender` being passed on.
 test("a private page can still reach its own network", async () => {
   fetched = [];
   const port = new FakePort(FETCH_PORT, { url: "http://localhost:8080/page.html" });
@@ -239,6 +239,23 @@ test("a private page can still reach its own network", async () => {
     ["FETCH_CHUNK", "FETCH_DONE"],
     "and streams back normally",
   );
+});
+
+// A frame's own URL doesn't say who wrote it, so the origin has to be passed on
+// too; and the page around the frame has no say in it.
+test("a srcdoc frame is judged by its own origin, not its URL or its tab's", async () => {
+  const ask = async (origin: string, top: string) => {
+    fetched = [];
+    const port = new FakePort(FETCH_PORT, { origin, url: "about:srcdoc", tab: { url: top } });
+    onConnect(port);
+    port.send({ type: "FETCH_GIF", url: "http://127.0.0.1/a.gif" });
+    await flush();
+    return fetched.length;
+  };
+  assert.equal(await ask("https://example.com", "https://example.com/"), 0, "public");
+  assert.equal(await ask("https://example.com", "http://10.0.0.2/"), 0, "public, in a private tab");
+  assert.equal(await ask("null", "http://10.0.0.2/"), 0, "sandboxed, in a private tab");
+  assert.equal(await ask("http://10.0.0.2", "http://10.0.0.2/"), 1, "private");
 });
 
 // This is what the loading toast's ✕ does. Without the abort the transfer would

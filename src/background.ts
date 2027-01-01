@@ -36,7 +36,7 @@ browser.runtime.onConnect.addListener((port) => {
   port.onMessage.addListener((message) => {
     if (started || !isFetchGifRequest(message)) return; // one fetch per port
     started = true;
-    void streamFetchGif(message.url, post, { pageUrl: port.sender?.url, signal: cancel.signal });
+    void streamFetchGif(message.url, post, { page: port.sender, signal: cancel.signal });
   });
 });
 
