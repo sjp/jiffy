@@ -134,6 +134,16 @@ still work while the bar has focus. The same list is on the bar itself: press
   the image was. But it lies over the page rather than inside the container, so
   when a half-transparent container has a background of its own, some of that
   shows through the picture.
+- **The player covers what overlaps the image.** The player lies on top of the
+  whole page, so a sticky header, an open menu or a cookie banner that would
+  cover the image is covered by it instead, also as the page scrolls. Close the
+  player, or scroll the image clear of it, to reach what is underneath. Images
+  in a dialog are no exception: there the player covers the rest of the dialog.
+- **Some clip paths around an image aren't followed.** The player is cut off where
+  the page cuts off the image, such as at the edge of a scrolling pane, a
+  carousel or a round card. It isn't where that is done to an element around the
+  image with a mask, or with a `clip-path` that is a `path()` or `shape()` or
+  refers to an SVG element.
 - **No controls while an image itself is fullscreen.** When a page makes just the
   image fullscreen, rather than something around it, browsers leave no place for
   the player bar. The animation stays as it was, and the bar is back when you
