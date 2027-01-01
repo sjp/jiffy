@@ -147,7 +147,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   written inside an IPv6 address (`http://[::ffff:10.0.0.1]/`, or the NAT64
   form `64:ff9b::…`) used to get past the check. Benchmarking (`198.18.0.0/15`),
   multicast, reserved and broadcast addresses, and IPv6 multicast, are refused
-  as well now.
+  as well now. So are names ending in `.internal`, `.home.arpa` or `.lan`, and
+  the IPv6 forms 6to4 (when the address inside is private), local-use NAT64
+  (`64:ff9b:1::/48`) and site-local (`fec0::/10`).
 - An image on a public site that redirects to your local network or this
   computer is refused before any of it is read, so Jiffy no longer passes those
   bytes back to the page. The request itself still reaches the private address,

@@ -45,6 +45,17 @@ test("isPrivateHost counts what only this network can reach as private", () => {
     "[64:ff9b::a00:1]", // NAT64 of 10.0.0.1
     "[64:ff9b::c0a8:101]", // NAT64 of 192.168.1.1
     "[ff02::1]", // multicast
+    "[2002:c0a8:101::1]", // 6to4 of 192.168.1.1
+    "[2002:7f00:1::]", // 6to4 of 127.0.0.1
+    "[64:ff9b:1::1]", // local-use NAT64
+    "[64:ff9b:1:ffff::808:808]", // …private to the network whatever it embeds
+    "[fec0::1]", // site-local
+    "[feff::1]",
+    "printer.internal",
+    "nas.home.arpa",
+    "home.arpa",
+    "router.lan",
+    "Router.LAN.",
     "[not-an-address]", // unparseable — refused rather than guessed at
     "localhost.", // a trailing dot names the same host
     "LOCALHOST.",
@@ -58,7 +69,7 @@ test("isPrivateHost counts what only this network can reach as private", () => {
     "239.255.255.250",
     "240.0.0.1", // reserved
     "255.255.255.255", // broadcast
-    "", // a file: page has no host
+    "", // names no host at all
     ".", // just the trailing dot of nothing
   ]) {
     assert.equal(isPrivateHost(host), true, `${host || "<empty>"} is private`);
@@ -87,12 +98,23 @@ test("the near misses either side of each private range stay public", () => {
     "192.169.0.1",
     "[2001:db8::1]",
     "[fe00::1]",
-    "[fec0::1]",
+    "[fe7f::1]", // just below link-local
+    "[2002:808:808::1]", // 6to4 of 8.8.8.8
+    "[2002:808:808::c0a8:101]", // …judged by its prefix, not its tail
+    "[2003:c0a8:101::1]", // not the 6to4 prefix
+    "[64:ff9b:2::1]", // not the local-use NAT64 prefix
+    "[65:ff9b:1::1]",
+    "internal.example.com", // the suffixes only count at the end…
+    "lan.example.com",
+    "home.arpa.example.com",
+    "example.notinternal", // …and as whole labels
+    "example.wlan",
+    "myhome.arpa",
+    "168.192.in-addr.arpa",
     "[::ffff:808:808]", // ::ffff:8.8.8.8 — mapped, but public
     "[64:ff9b::808:808]", // NAT64 of 8.8.8.8
     "[64:ff9c::a00:1]", // not the NAT64 prefix
     "[2001:db8::a00:1]", // a v4-looking tail outside any embedding prefix
-    "[feff::1]", // just below multicast
     "example.com.", // trailing dot on a public name
     "198.17.255.255",
     "198.20.0.1",
