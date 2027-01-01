@@ -21,10 +21,15 @@
 // **Whether the page can reach inside.** A closed shadow root is not decoration
 // for the overlay: its canvas holds decoded pixels that the page's own script is
 // not allowed to read (Jiffy's background tier fetches cross-origin images the
-// same-origin policy would deny the page). `element.shadowRoot` is null for a
+// same-origin policy would deny the page). Nor is it for the control bar, whose
+// menu hands those pixels out to the clipboard or a file. `element.shadowRoot` is null for a
 // closed root, so page script has no way in; the content script keeps the only
 // reference. Content-script realms in both browsers use their own
 // `attachShadow`, so a page-side prototype patch cannot intercept the call.
+// Seen from outside, an event in a closed tree is retargeted to the host and
+// `composedPath()` leaves the tree out, for the content script's own document
+// listeners too. The toast and the pick highlight hold nothing of the kind and
+// stay open.
 
 // `contain` values that make an element a containing block, and the
 // `will-change` values that promise one of the properties that would.

@@ -31,6 +31,19 @@ const frames = [
   { time: 200, delay: 100 },
 ] as never;
 
+// The bar's shadow root is closed, so keep each root as it is attached: a test
+// has no other way in, and neither does the page.
+const roots = new WeakMap<Element, ShadowRoot>();
+const elementProto = window.Element.prototype as {
+  attachShadow: (this: Element, init: ShadowRootInit) => ShadowRoot;
+};
+const { attachShadow } = elementProto;
+elementProto.attachShadow = function (init) {
+  const root = attachShadow.call(this, init);
+  roots.set(this, root);
+  return root;
+};
+
 /** A fresh <img> in the page plus a bar mounted on it. */
 function mount(frameExport?: FrameExport) {
   const img = document.createElement("img");
@@ -46,9 +59,9 @@ function mount(frameExport?: FrameExport) {
   // The bar's host is the last <div> on <html> (createHost attaches absolutely
   // positioned hosts there, out of a positioned <body>'s way).
   const host = Array.from(document.documentElement.children).findLast(
-    (el) => el instanceof window.HTMLDivElement && el.shadowRoot,
+    (el) => el instanceof window.HTMLDivElement && roots.has(el),
   ) as HTMLDivElement;
-  const shadow = host.shadowRoot!;
+  const shadow = roots.get(host)!;
   return { img, host, shadow, teardown };
 }
 
@@ -203,6 +216,40 @@ test("on a phone, the whole grip stays on screen", () => {
   } finally {
     delete (document as unknown as Record<string, unknown>).scrollingElement;
   }
+  teardown();
+  img.remove();
+});
+
+// The menu's rows export frames, so a page script must not be able to reach them.
+test("the page can't reach into the bar", () => {
+  const { img, host, teardown } = mount();
+  assert.equal(host.shadowRoot, null);
+  teardown();
+  img.remove();
+});
+
+// From the document, a press anywhere in the bar looks like a press on its host,
+// so telling the menu from the rest of the bar takes a listener inside the root.
+test("the menu closes on a press outside it, not on one inside", async () => {
+  const { img, shadow, teardown } = mount();
+  const cog = shadow.querySelector<HTMLElement>('button[aria-label="Settings"]')!;
+  const pressOn = async (el: Element): Promise<void> => {
+    await act(() => {
+      el.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    });
+  };
+  const menuOpen = () => shadow.querySelector(".menu") !== null;
+
+  await act(() => cog.click());
+  await pressOn(shadow.querySelector("button.menu-row")!);
+  assert.equal(menuOpen(), true, "pressing a row leaves the menu up for the click to land on");
+  await pressOn(shadow.querySelector(".readout")!);
+  assert.equal(menuOpen(), false, "pressing elsewhere in the bar closes it");
+
+  await act(() => cog.click());
+  await pressOn(document.body);
+  assert.equal(menuOpen(), false, "and so does pressing the page");
+
   teardown();
   img.remove();
 });

@@ -246,20 +246,30 @@ export function Controls({
   const settingsRef = useRef<HTMLDivElement>(null);
   const cogRef = useRef<HTMLButtonElement>(null);
 
-  // Close on a click outside the cog/popover. composedPath() pierces the shadow
-  // boundary, so containment of our in-shadow nodes works from a document listener.
+  // Close on a click outside the cog/popover. The bar's shadow root is closed, so
+  // from the document a press anywhere in the bar looks like a press on its host,
+  // and composedPath() won't say more. Those presses are left to a second
+  // listener on the root itself, which sees what was really pressed.
   useEffect(() => {
     // `undefined` rather than a bare `return`: the other path hands back a
     // cleanup, and an effect that returns a value on one path and nothing on
     // the other is the shape `consistent-return` is there to catch.
-    if (!menuOpen) return undefined;
-    const onPointerDown = (event: PointerEvent): void => {
-      const wrapper = settingsRef.current;
-      if (wrapper && event.composedPath().includes(wrapper)) return;
+    const wrapper = settingsRef.current;
+    if (!menuOpen || !wrapper) return undefined;
+    // The document itself when there is no shadow root, e.g. in component tests.
+    const root = wrapper.getRootNode();
+    const onPointerDown = (event: Event): void => {
+      const target = event.target;
+      if (root instanceof ShadowRoot && target === root.host) return;
+      if (target instanceof Node && wrapper.contains(target)) return;
       setMenuOpen(false);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    root.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      root.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [menuOpen]);
 
   // Measured once the menu is in the DOM and before it is painted, so it never

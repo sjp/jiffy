@@ -138,6 +138,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - **Copy frame** and **Save frame…** only answer to a real click, tap or key
   press. A script on the page could press them itself, to overwrite the
   clipboard or start a download.
+- The player bar is closed off from the page's scripts, as the player's picture
+  already was. They could reach in and work its buttons and menu.
 - With access to all sites turned on, a public page can no longer get Jiffy to
   fetch an image from your local network or this computer by writing the
   address in a less obvious form. Addresses with a trailing dot

@@ -59,12 +59,14 @@ export function mountControls(
   format?: ImageFormat,
   isUserEvent?: (event: Event) => boolean,
 ): () => void {
-  // Open, unlike the overlay's: the bar holds no data the page can't already
-  // read off the screen, and Preact wants ordinary DOM access to it.
+  // Closed, like the overlay's. The bar holds no pixels itself, but its menu
+  // exports them, and a page that could reach in could step through the frames
+  // and work the menu. The content script keeps its own reference to the root,
+  // which is all Preact needs.
   const { host, shadow, place, remove } = createHost({
     position: "absolute",
     zIndex: HOST_Z_INDEX,
-    mode: "open",
+    mode: "closed",
     css: controlsCss,
   });
 
@@ -221,8 +223,8 @@ export function mountControls(
    * (reconcile), so this has to be conditional on actually holding the focus.
    */
   const releaseFocus = (): void => {
-    // The shadow root is open, but the page's activeElement is still the host —
-    // focus inside a shadow tree is reported as the host that contains it.
+    // Focus inside a shadow tree, open or closed, is reported to the document as
+    // the host that contains it.
     if (document.activeElement !== host) return;
     if (
       focusedBefore instanceof HTMLElement &&
