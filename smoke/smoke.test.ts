@@ -58,7 +58,7 @@
 // button. Nothing else about the build is touched; `src/popup/popup.test.ts`
 // covers the popup's own logic.
 
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -81,6 +81,7 @@ const dist = path.join(root, "dist-chrome");
 const cache = path.join(root, "node_modules/.cache");
 const extDir = path.join(cache, "jiffy-smoke-ext");
 const fixtures = path.join(root, "src/test/fixtures");
+const downloadsDir = path.join(cache, "jiffy-smoke-downloads");
 const browsersDir = path.join(cache, "jiffy-browsers");
 
 /** Rendered size of the fixture images. Tall enough that the control bar, which
@@ -600,6 +601,59 @@ function watch(page: Page): Seen {
   return seen;
 }
 
+/** What a page script watching Jiffy save a frame came by. */
+interface Spied {
+  /** Every address seen on an added element, a click or a navigation. */
+  urls: string[];
+  /** Size of each `blob:` among them that the page managed to fetch. */
+  read: number[];
+  /** Text of each toast Jiffy showed. */
+  toasts: string[];
+}
+type SpyWindow = Window & { spied: Spied };
+
+/**
+ * Have the page watch for a saved frame in every way it has: links added to the
+ * document, clicks on them, and navigations, which is how starting a download
+ * from a link looks to `window.navigation`. It fetches any `blob:` it finds.
+ */
+function spyOnSaves(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    const spied: Spied = { urls: [], read: [], toasts: [] };
+    (window as unknown as SpyWindow).spied = spied;
+    const found = (url: string): void => {
+      spied.urls.push(url);
+      if (!url.startsWith("blob:")) return;
+      void fetch(url)
+        .then((res) => res.arrayBuffer())
+        .then((bytes) => spied.read.push(bytes.byteLength));
+    };
+    const links = (node: Node): void => {
+      if (!(node instanceof Element)) return;
+      for (const el of [node, ...node.querySelectorAll("*")]) {
+        for (const name of ["href", "src"]) {
+          const url = el.getAttribute(name);
+          if (url) found(url);
+        }
+      }
+    };
+    new MutationObserver((records) => {
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          links(node);
+          const toast = (node as Element).shadowRoot?.querySelector(".toast");
+          if (toast) spied.toasts.push(toast.textContent);
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+    document.addEventListener("click", (event) => links(event.target as Node), true);
+    window.navigation.addEventListener("navigate", (event) => found(event.destination.url));
+  });
+}
+
+const spied = (page: Page): Promise<Spied> =>
+  page.evaluate(() => (window as unknown as SpyWindow).spied);
+
 // ------------------------------------------------------------------ the tests
 
 let server: Server | undefined;
@@ -814,6 +868,98 @@ describe("a transformed, scrolled page with a same-origin and a cross-origin ima
     });
     test("the other player stays up", async () => {
       expect(await visibility(page, "#remote")).toBe("hidden");
+    });
+  });
+
+  // The remaining player shows an image the page may not read, so a saved frame
+  // must reach the user's disk without the page seeing it, and only when the
+  // user is the one who asked.
+  describe("saving a frame of the cross-origin image", () => {
+    const started: string[] = [];
+    const rowNamed = (label: string) => async (): Promise<DomNode | undefined> => {
+      for (const node of (await barNodes(page)).flat()) {
+        if (attr(node, "role") !== "menuitem") continue;
+        if ((await onNode(page, node, (el) => el.textContent))?.includes(label)) return node;
+      }
+      return undefined;
+    };
+    const copyRow = rowNamed("Copy frame");
+    const saveRow = rowNamed("Save frame");
+
+    beforeAll(async () => {
+      await rm(downloadsDir, { recursive: true, force: true });
+      await mkdir(downloadsDir, { recursive: true });
+      const session = await chrome!.target().createCDPSession();
+      session.on("Browser.downloadWillBegin", (event) => started.push(event.suggestedFilename));
+      await session.send("Browser.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: downloadsDir,
+        eventsEnabled: true,
+      });
+      await spyOnSaves(page);
+    });
+
+    test("the page can't read the image itself", async () => {
+      const outcome = await page.evaluate(() => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.drawImage(document.querySelector<HTMLImageElement>("#remote")!, 0, 0);
+        try {
+          ctx.getImageData(0, 0, 1, 1);
+          return "read";
+        } catch (err) {
+          return (err as Error).name;
+        }
+      });
+      expect(outcome).toBe("SecurityError");
+    });
+    test("the page can't reach into the overlay or the control bar", async () => {
+      const open = await page.evaluate(
+        () => [...document.documentElement.children].filter((el) => el.shadowRoot).length,
+      );
+      expect(open).toBe(0);
+    });
+    // The page has no way to these rows, so the test hands them over: even
+    // then, a click made by a script is not the user's.
+    test("a scripted click on an export row does nothing", async () => {
+      expect(await pressControl(page, "Settings")).toBe(true);
+      for (const row of [await copyRow(), await saveRow()]) {
+        await onNode(page, row!, (el) => el.click());
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(started).toEqual([]);
+      expect((await spied(page)).toasts).toEqual([]);
+      expect(await saveRow(), "the menu is still open").toBeDefined();
+    });
+    test("a real click on Save frame… downloads the frame on screen", async () => {
+      await clickNode(page, (await saveRow())!);
+      const file = path.join(downloadsDir, "cat-f001.png");
+      await expect
+        .poll(() => readdir(downloadsDir), { timeout: READY_MS })
+        .toEqual([path.basename(file)]);
+      expect(started).toEqual([path.basename(file)]);
+      const png = (await readFile(file)).toString("base64");
+      const pixels = await page.evaluate(async (b64) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${b64}`;
+        await img.decode();
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.drawImage(img, 0, 0);
+        return [...ctx.getImageData(0, 0, 2, 1).data];
+      }, png);
+      expect(pixels).toEqual([0, 0, 0, 255, 255, 255, 255, 255]);
+    });
+    test("the page saw no link to the saved frame", async () => {
+      await expect.poll(async () => (await spied(page)).toasts).toHaveLength(1);
+      const { urls, read } = await spied(page);
+      expect(urls.filter((url) => url.startsWith("blob:"))).toEqual([]);
+      expect(read).toEqual([]);
+    });
+    test("Enter on the row saves it too", async () => {
+      expect(await pressControl(page, "Settings")).toBe(true);
+      await onNode(page, (await saveRow())!, (el) => el.focus());
+      await page.keyboard.press("Enter");
+      await expect.poll(() => started.length, { timeout: READY_MS }).toBe(2);
+      expect((await spied(page)).urls.filter((url) => url.startsWith("blob:"))).toEqual([]);
     });
   });
 
