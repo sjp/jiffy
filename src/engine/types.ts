@@ -129,10 +129,9 @@ export class DecodeBudgetError extends Error {
 
 /**
  * Thrown when the bytes are an animated image Jiffy recognises but this browser
- * has no way to decode: animated AVIF where WebCodecs `ImageDecoder` is absent.
- * Every browser version the manifests allow should have it (MDN's compatibility
- * data lists Firefox 133, desktop and Android, and Chrome 94), so this is for a
- * build that ships without it or has it turned off.
+ * has no way to decode: animated AVIF in Firefox before 149, whose WebCodecs
+ * `ImageDecoder` only finds the first frame, or in a build that ships without one or
+ * has it turned off.
  *
  * Distinct from a decode that failed. Nothing is wrong with the image and
  * retrying won't help, so the user is told which format it is rather than being

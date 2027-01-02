@@ -148,6 +148,20 @@ function readSampleDelays(
   return delays.length === frameCount ? delays : null;
 }
 
+/** The boxes that time each track of the file. */
+function* tracks(v: DataView): Generator<{ mdhd: Box; stts: Box }> {
+  const moov = findBox(v, { type: "", start: 0, end: v.byteLength }, "moov");
+  if (!moov) return;
+  for (const trak of boxes(v, moov.start, moov.end)) {
+    if (trak.type !== "trak") continue;
+    const mdia = findBox(v, trak, "mdia");
+    if (!mdia) continue;
+    const mdhd = findBox(v, mdia, "mdhd");
+    const stts = descend(v, mdia, ["minf", "stbl", "stts"]);
+    if (mdhd && stts) yield { mdhd, stts };
+  }
+}
+
 /**
  * Per-frame delays in ms straight from the container, or null when the file
  * doesn't give them up in a shape we're sure of.
@@ -158,22 +172,27 @@ function readSampleDelays(
  */
 function containerDelays(bytes: ArrayBuffer, frameCount: number): number[] | null {
   const v = new DataView(bytes);
-  const file: Box = { type: "", start: 0, end: bytes.byteLength };
-  const moov = findBox(v, file, "moov");
-  if (!moov) return null;
-  for (const trak of boxes(v, moov.start, moov.end)) {
-    if (trak.type !== "trak") continue;
-    const mdia = findBox(v, trak, "mdia");
-    if (!mdia) continue;
-    const mdhd = findBox(v, mdia, "mdhd");
-    const stts = descend(v, mdia, ["minf", "stbl", "stts"]);
-    if (!mdhd || !stts) continue;
+  for (const { mdhd, stts } of tracks(v)) {
     const timescale = readTimescale(v, mdhd);
     if (!timescale) continue;
     const delays = readSampleDelays(v, stts, timescale, frameCount);
     if (delays) return delays;
   }
   return null;
+}
+
+/**
+ * Whether the container has a track of more than one frame. Firefox before 149 has an
+ * `ImageDecoder` that only ever finds the first.
+ */
+function declaresAnimation(bytes: ArrayBuffer): boolean {
+  const v = new DataView(bytes);
+  for (const { stts } of tracks(v)) {
+    if (stts.start + 12 > stts.end) continue;
+    const entries = v.getUint32(stts.start + 4, false); // after version + flags
+    if (entries > 1 || (entries === 1 && v.getUint32(stts.start + 8, false) > 1)) return true;
+  }
+  return false;
 }
 
 /** True if the runtime can decode AVIF frames via WebCodecs ImageDecoder. */
@@ -283,6 +302,12 @@ export async function decodeAvif(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     if (!track) throw new Error("decodeAvif: no image track");
     const frameCount = track.frameCount;
     if (!frameCount) throw new Error("decodeAvif: zero frames");
+    if (frameCount === 1 && declaresAnimation(bytes)) {
+      throw new UnsupportedFormatError(
+        "Animated AVIF",
+        "decodeAvif: this browser's ImageDecoder only finds the first frame",
+      );
+    }
 
     throwIfAborted(signal);
     // Frame 0 is decoded whichever way the timeline is read: the canvas needs

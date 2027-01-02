@@ -231,6 +231,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   plays the one in the dialog. It used to turn off the one behind.
 - An image that is fullscreen all by itself keeps its black backdrop while it
   plays. The page used to show in the bars around it.
+- In Firefox before 149, picking an animated AVIF says "Animated AVIF isn't
+  supported in this browser". It used to say "Not an animated image", as the
+  decoder in those versions only finds the first frame.
 - In Firefox, a GIF with frames that revert to the one before opens on a page
   that doesn't allow web workers. It used to say "Couldn't load this image".
 

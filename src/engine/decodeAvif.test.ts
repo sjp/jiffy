@@ -355,6 +355,29 @@ test("a sample-count mismatch falls back to decoding", async () => {
   mismatched.source.close();
 });
 
+// Firefox 142 is one: it has an ImageDecoder, which finds a single frame in any AVIF.
+test("a decoder that only finds the first frame throws UnsupportedFormatError", async () => {
+  g.ImageDecoder = class extends FakeImageDecoder {
+    override tracks = {
+      ready: Promise.resolve(),
+      selectedTrack: { frameCount: 1, animated: false },
+    };
+  };
+  closed = false;
+  try {
+    await assert.rejects(
+      () => decodeAvif(timedAvif(1000, [[3, 40]])),
+      (err: unknown) => err instanceof UnsupportedFormatError && err.format === "Animated AVIF",
+    );
+    assert.equal(closed, true, "the decoder is closed");
+    const single = await decodeAvif(timedAvif(1000, [[1, 40]]));
+    assert.equal(single.frames.length, 1, "a file that really has one frame is as before");
+    single.source.close();
+  } finally {
+    g.ImageDecoder = FakeImageDecoder;
+  }
+});
+
 // ---- the short-delay rule reaches both timing paths ------------------------
 // AVIF is the one format whose delays can come from two places, so both have to
 // go through normalizeDelay or the same file plays at two different speeds
