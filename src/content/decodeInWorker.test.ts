@@ -88,6 +88,7 @@ globals.fetch = (url: string) => {
 let blobUrls = 0;
 URL.createObjectURL = () => `blob:test-page/${++blobUrls}`;
 
+const { parseGif } = await import("../engine/gif.ts");
 const { buildFrameSource } = await import("../engine/frameSource.ts");
 const { DecodeBudgetError, NotAnimatedError, UnsupportedFormatError } =
   await import("../engine/types.ts");
@@ -170,6 +171,31 @@ test("a finished decode comes back and hydrates", async () => {
   const frame1 = await copyFrame(result.source, 1);
   assert.deepEqual(pixelAt(frame1, 0, 0), white, "replayed frame is correct");
   assert.deepEqual(pixelAt(frame1, 1, 0), black, "replayed frame is correct");
+  result.source.close();
+});
+
+// The file in a reply is the page's in Firefox, and slow to read from here.
+test("compressed frames are decoded from our own copy of the file", async () => {
+  const bytes = gifBytes();
+  const { images } = parseGif(new Uint8Array(bytes));
+  const steps = images.map((image, i) => ({
+    ...step([]),
+    // Blank, so a frame decoded from it would come out black.
+    patch: {
+      kind: "lzw" as const,
+      file: i ? new Uint8Array(bytes.byteLength) : new Uint8Array(bytes),
+      image,
+      palette,
+    },
+  }));
+  const promise = decodeInWorker(bytes);
+  await settled();
+  const source = await buildFrameSource({ width: 2, height: 1, steps });
+  latest().reply({ ...decodedReply, source });
+  const result = await promise;
+  const frame1 = await copyFrame(result.source, 1);
+  assert.deepEqual(pixelAt(frame1, 0, 0), white, "frame 1 is read from the bytes we sent");
+  assert.deepEqual(pixelAt(frame1, 1, 0), black, "frame 1 is read from the bytes we sent");
   result.source.close();
 });
 

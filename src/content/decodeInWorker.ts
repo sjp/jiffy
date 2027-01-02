@@ -41,7 +41,12 @@ import type {
   DecodeResponse,
   DecodeWorkerMessage,
 } from "../engine/decodeMessages";
-import { closeFrameSourceData, hydrateFrameSource } from "../engine/frameSource";
+import {
+  closeFrameSourceData,
+  hydrateFrameSource,
+  type FrameSourceData,
+  type FrameStep,
+} from "../engine/frameSource";
 import {
   DecodeBudgetError,
   NotAnimatedError,
@@ -248,6 +253,23 @@ function post(worker: Worker, bytes: ArrayBuffer, signal?: AbortSignal): Promise
   });
 }
 
+/**
+ * The reply's source, with any frames still compressed reading from `bytes`, the
+ * file as we sent it, instead of the copy the worker sent back. In Firefox what a
+ * worker posts belongs to the page, and reading it from a content script costs a
+ * call into the page's realm for every byte, each time a frame is decompressed.
+ * It is the same file, and one copy of it is kept either way.
+ */
+function withOwnFile(source: FrameSourceData, bytes: ArrayBuffer): FrameSourceData {
+  const file = new Uint8Array(bytes);
+  // `Array.from`, as a method of an array of the page's can't call us back.
+  const steps = Array.from(source.steps, (step): FrameStep => {
+    const { patch } = step;
+    return patch?.kind === "lzw" ? { ...step, patch: { ...patch, file } } : step;
+  });
+  return { ...source, steps };
+}
+
 /** Decode on this thread. */
 async function decodeHere(bytes: ArrayBuffer, signal?: AbortSignal): Promise<DecodeResult> {
   const { decode } = await import("../engine/decode");
@@ -317,7 +339,7 @@ export async function decodeInWorker(
   return {
     format: response.format,
     frames: response.frames,
-    source: hydrateFrameSource(response.source),
+    source: hydrateFrameSource(withOwnFile(response.source, bytes)),
     duration: response.duration,
     repeat: response.repeat,
   };
