@@ -215,14 +215,44 @@ export interface FrameSource {
  * pixel buffer lives in the page realm, exposed through an Xray wrapper.
  * `.wrappedJSObject` returns the underlying page-realm object; on Chrome / Node
  * (no Xray) the value is returned unchanged. Canvas pixel APIs refuse to read a
- * typed array from another realm, so every write into an `ImageData` goes
- * through this first.
+ * typed array from another realm, so a snapshot is copied into an `ImageData`
+ * through this. Patches have a way of their own (see `expandThroughXray`).
  *
  * Moving the build pass into a worker — a single realm, no Xray — doesn't retire
- * this: the playback replay expands patches the same way, and that stays on the
- * page's thread, inside the content script's sandbox.
+ * either: playback replays patches and snapshots too, and that stays on the page's
+ * thread, inside the content script's sandbox.
  */
 const unwrapXray = <T>(value: T): T => (value as { wrappedJSObject?: T }).wrappedJSObject ?? value;
+
+/** Whether `value` is another realm's, reached through a Firefox Xray wrapper. */
+const isXray = (value: object): boolean => "wrappedJSObject" in value;
+
+/** Pixels `expandThroughXray` hands over at a time: 256 KB of them. */
+const XRAY_CHUNK_PIXELS = 1 << 16;
+
+/**
+ * Expand palette indices into canvas pixels that belong to another realm, as they
+ * do in a Firefox content script. There every element read or written through the
+ * wrapper is a call into the other realm, a few hundred times slower than an array
+ * access: a third of a second for one megapixel. So the work is done in arrays of
+ * our own, and only whole chunks cross over.
+ *
+ * `indices` and `palette` may be the page's too, as what a worker posts is. A call
+ * such as `set` may read from the page's realm but not write our memory into it,
+ * which is what `cloneInto` is for.
+ */
+function expandThroughXray(indices: Uint8Array, palette: Uint32Array, out: Uint32Array): void {
+  const colours = new Uint32Array(palette);
+  const from = new Uint8Array(XRAY_CHUNK_PIXELS);
+  const to = new Uint32Array(XRAY_CHUNK_PIXELS);
+  const { length } = out;
+  for (let at = 0; at < length; at += XRAY_CHUNK_PIXELS) {
+    const count = Math.min(XRAY_CHUNK_PIXELS, length - at);
+    from.set(indices.subarray(at, at + count));
+    for (let i = 0; i < count; i++) to[i] = colours[from[i]!]!;
+    out.set(cloneInto(count < to.length ? to.slice(0, count) : to, window), at);
+  }
+}
 
 export interface FrameSourceOptions {
   width: number;
@@ -391,9 +421,8 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
     }
     if (!stageImage || !stagePixels || stageImage.width !== w || stageImage.height !== h) {
       stageImage = stageCtx.createImageData(w, h);
-      // A 32-bit view of the (page-realm) canvas buffer, so expanding a pixel
-      // is one store.
-      const data = unwrapXray(stageImage.data);
+      // A 32-bit view of the canvas buffer, so expanding a pixel is one store.
+      const { data } = stageImage;
       stagePixels = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
     }
     // The palette is already packed in the order this view reads it in, and its
@@ -403,7 +432,8 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
     const out = stagePixels;
     const { palette } = patch;
     const pixels = patch.kind === "indexed" ? patch.pixels : decodeLzw(patch);
-    for (let i = 0; i < out.length; i++) out[i] = palette[pixels[i]!]!;
+    if (isXray(stageImage.data)) expandThroughXray(pixels, palette, out);
+    else for (let i = 0; i < out.length; i++) out[i] = palette[pixels[i]!]!;
     stageCtx.putImageData(stageImage, 0, 0);
     ctx.drawImage(stage, step.x, step.y);
   };

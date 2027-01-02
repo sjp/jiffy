@@ -14,10 +14,11 @@
 
 import assert from "node:assert/strict";
 
-import { afterAll, test } from "vitest";
+import { afterAll, test, vi } from "vitest";
 
 import {
   FakeImageBitmap,
+  FakeImageData,
   FakeOffscreenCanvas,
   FakePixelBlob,
   asFakeBitmap,
@@ -863,3 +864,71 @@ test("createBitmapSource clamps and closes what it holds", () => {
 });
 
 afterAll(() => reference.close());
+
+// In a Firefox content script a canvas's pixels are the page's, and so is what a
+// worker posts. Node has one realm, so the page's arrays are marked as such here
+// and only reaching them the slow way, element by element, is refused.
+test("pixels of another realm are expanded in chunks, and come out the same", async () => {
+  /** `array` as the page's: whole calls work, single elements can't be touched. */
+  const foreign = <T extends Uint8Array | Uint32Array | Uint8ClampedArray>(array: T): T =>
+    new Proxy(array, {
+      get(target, key) {
+        if (key === "wrappedJSObject") return target;
+        if (typeof key === "string" && /^\d+$/.test(key)) throw new Error("read one element");
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+      has: (target, key) => key === "wrappedJSObject" || key in target,
+    });
+
+  // More than one chunk of pixels, and not a whole number of them.
+  const [width, height] = [300, 250];
+  const indices = [0, 1].map((n) =>
+    Uint8Array.from({ length: width * height }, (_, i) => (i * 7 + (i >> 8) + n) & 255),
+  );
+  const colours = Uint32Array.from({ length: 256 }, (_, i) => (0xff000000 | (i * 0x010203)) >>> 0);
+  const stepsOf = (owner: <T extends Uint8Array | Uint32Array>(array: T) => T): FrameStep[] =>
+    indices.map((pixels) => ({
+      patch: { kind: "indexed", pixels: owner(pixels), palette: colours },
+      x: 0,
+      y: 0,
+      width,
+      height,
+      clear: false,
+      dispose: DISPOSE_NONE,
+    }));
+  const plain = await createFrameSource({ width, height, steps: stepsOf((a) => a) });
+
+  const g = globalThis as Record<string, unknown>;
+  const ctx = new FakeOffscreenCanvas(1, 1).getContext();
+  const proto = Object.getPrototypeOf(ctx) as typeof ctx;
+  const crossed: number[] = [];
+  g.window = globalThis;
+  g.cloneInto = (value: Uint32Array) => {
+    crossed.push(value.length);
+    return value.slice();
+  };
+  const spy = vi.spyOn(proto, "createImageData").mockImplementation((w, h) => {
+    const image = new FakeImageData(w, h);
+    Object.defineProperty(image.data, "wrappedJSObject", { value: image.data });
+    return image;
+  });
+  try {
+    const source = await createFrameSource({ width, height, steps: stepsOf(foreign) });
+    for (const i of [0, 1]) {
+      const [got, want] = [await copyFrame(source, i), await copyFrame(plain, i)];
+      assert.ok(Buffer.from(got.data).equals(Buffer.from(want.data)), `frame ${i} is the same`);
+    }
+    assert.equal(
+      crossed.reduce((sum, n) => sum + n, 0) % (width * height),
+      0,
+      "every pixel crosses over, once per draw",
+    );
+    assert.ok(Math.max(...crossed) < width * height, "in chunks");
+    source.close();
+  } finally {
+    spy.mockRestore();
+    delete g.cloneInto;
+    delete g.window;
+  }
+});
