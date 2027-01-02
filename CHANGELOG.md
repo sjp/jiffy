@@ -96,6 +96,9 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   all of it on the page's own thread.
 - In Firefox, the first image picked on a page is decoded in the background, like
   the ones after it, so a large one no longer freezes the page while it loads.
+- In Firefox, an animated WebP with a colour profile, such as one in Display P3,
+  keeps its colours while it plays. They used to turn duller. Chrome ignores the
+  profile of an animated WebP, so there the player goes on doing the same.
 - **Speed** in the ⚙ menu shows the speeds to choose from. In Chrome, choosing
   it closed the whole menu instead, so the speed could not be changed there.
 - `Shift`+`Tab` out of the ⚙ menu closes it, as `Tab` does. It used to stay open

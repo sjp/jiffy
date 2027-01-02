@@ -13,13 +13,14 @@
 
 import assert from "node:assert/strict";
 
-import { beforeAll, describe, test } from "vitest";
+import { afterEach, beforeAll, describe, test, vi } from "vitest";
 
-import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
+import { copyFrame, FakeImageBitmap, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 
 installFakeCanvas();
 
 const { isAnimatedWebP, decodeWebP } = await import("./decodeWebP.ts");
+const { DecodeBudgetError } = await import("./types.ts");
 
 // ---- byte-builders --------------------------------------------------------
 
@@ -339,4 +340,169 @@ test("an aborted signal rejects the WebP decode with AbortError", async () => {
     (err: unknown) => err instanceof DOMException && err.name === "AbortError",
     "an aborted signal rejects the WebP decode with AbortError",
   );
+});
+
+// What a browser does with the profile of an animated WebP is asked with a tiny
+// file of red pixels whose profile calls them green, so each case answers that the
+// way one browser does and looks at the files the frames are wrapped in.
+describe("a WebP with a colour profile", () => {
+  const real = globalThis.createImageBitmap;
+  /** Every file handed to the browser to decode, the probe included. */
+  let decoded: Blob[] = [];
+  /** Have the browser show the probe as `colour`. */
+  const probeShows = (colour: [number, number, number]): void => {
+    decoded = [];
+    globalThis.createImageBitmap = async (source: ImageBitmapSource) => {
+      if (!(source instanceof Blob)) return real(source);
+      decoded.push(source);
+      const [width, height] = [4, 4];
+      const data = Uint8ClampedArray.from({ length: width * height * 4 }, (_, i) =>
+        i % 4 === 3 ? 255 : colour[i % 4]!,
+      );
+      return new FakeImageBitmap({ width, height, data });
+    };
+  };
+  afterEach(() => {
+    globalThis.createImageBitmap = real;
+  });
+
+  /** The chunks of a WebP file, by name, with their payloads. */
+  const chunksOf = async (blob: Blob): Promise<[string, Uint8Array][]> => {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const view = new DataView(bytes.buffer);
+    assert.equal(view.getUint32(4, true), bytes.length - 8, "the RIFF size covers the file");
+    const out: [string, Uint8Array][] = [];
+    for (let at = 12; at < bytes.length;) {
+      const size = view.getUint32(at + 4, true);
+      const name = String.fromCharCode(...bytes.subarray(at, at + 4));
+      out.push([name, bytes.subarray(at + 8, at + 8 + size)]);
+      at += 8 + size + (size & 1);
+    }
+    return out;
+  };
+
+  const PROFILE = [1, 2, 3, 4, 5]; // an odd length, so the chunk is padded
+  const withFlags = (flags: number): number[] => [flags, ...vp8x(4, 4, true).slice(1)];
+  const frameOf = (data: number[]): number[] => [...anmf(100).slice(0, 16), ...data];
+  /** A VP8L chunk of 4×4 pixels, which has its alpha flag in bit 28 after the signature. */
+  const vp8l = (alpha: boolean): number[] =>
+    chunk("VP8L", [0x2f, ...u32le(3 | (3 << 14) | (alpha ? 1 << 28 : 0))]);
+  const profiled = (flags = 0x22, profile = PROFILE): ArrayBuffer =>
+    ab(
+      buildWebP([
+        chunk("VP8X", withFlags(flags)),
+        chunk("ICCP", profile),
+        chunk("ANIM", anim()),
+        chunk("ANMF", frameOf(vp8FrameData())),
+        chunk("ANMF", frameOf(vp8l(false))),
+        chunk("ANMF", frameOf(vp8l(true))),
+        chunk("ANMF", frameOf([...chunk("ALPH", [0]), ...vp8FrameData()])),
+      ]),
+    );
+  /** The names of the chunks in each frame's file, and the flags it declares. */
+  const frameFiles = async (bytes: ArrayBuffer): Promise<[string, number | null][]> => {
+    const { source } = await decodeWebP(bytes);
+    const blobs = source.detach!().steps.map((step) => {
+      assert.ok(step.patch?.kind === "blob");
+      return step.patch.blob;
+    });
+    return Promise.all(
+      blobs.map(async (blob): Promise<[string, number | null]> => {
+        const chunks = await chunksOf(blob);
+        const icc = chunks.find(([name]) => name === "ICCP");
+        if (icc) assert.deepEqual([...icc[1]], PROFILE, "the profile is intact");
+        const flags = chunks[0]![0] === "VP8X" ? chunks[0]![1][0]! : null;
+        return [chunks.map(([name]) => name.trim()).join(), flags];
+      }),
+    );
+  };
+  const without: [string, number | null][] = [
+    ["VP8", null],
+    ["VP8L", null],
+    ["VP8L", null],
+    ["VP8X,ALPH,VP8", 0x10],
+  ];
+
+  test("each frame gets the profile where the browser applies it", async () => {
+    probeShows([0, 255, 0]);
+    assert.deepEqual(await frameFiles(profiled()), [
+      ["VP8X,ICCP,VP8", 0x20],
+      ["VP8X,ICCP,VP8L", 0x20],
+      ["VP8X,ICCP,VP8L", 0x30],
+      ["VP8X,ICCP,ALPH,VP8", 0x30],
+    ]);
+  });
+
+  test("the browser is asked with an animated file that has a profile", async () => {
+    probeShows([0, 255, 0]);
+    await decodeWebP(profiled());
+    const probe = decoded[0]!;
+    assert.equal(isAnimatedWebP(await probe.arrayBuffer()), true, "the probe is animated");
+    const chunks = await chunksOf(probe);
+    assert.equal(chunks[0]![1][0]! & 0x20, 0x20, "and declares its profile");
+    assert.deepEqual(
+      chunks.map(([name]) => name),
+      ["VP8X", "ICCP", "ANIM", "ANMF", "ANMF"],
+    );
+  });
+
+  test("no frame gets it where the browser ignores it", async () => {
+    probeShows([255, 0, 0]);
+    assert.deepEqual(await frameFiles(profiled()), without);
+  });
+
+  test("a canvas that reads back as noise counts as a browser that applies it", async () => {
+    probeShows([96, 1, 238]);
+    assert.equal((await frameFiles(profiled()))[0]![0], "VP8X,ICCP,VP8");
+  });
+
+  test("a probe that can't be decoded leaves the frames as they are", async () => {
+    probeShows([0, 255, 0]);
+    const decodes = globalThis.createImageBitmap;
+    let first = true;
+    globalThis.createImageBitmap = async (source: ImageBitmapSource) => {
+      if (!first) return decodes(source);
+      first = false;
+      throw new Error("no");
+    };
+    assert.deepEqual(await frameFiles(profiled()), without);
+  });
+
+  test("a profile the header doesn't declare is ignored, without asking", async () => {
+    probeShows([0, 255, 0]);
+    assert.deepEqual(await frameFiles(profiled(0x02)), without);
+    for (const blob of decoded) {
+      assert.ok(!(await chunksOf(blob)).some(([name]) => name === "ICCP"), "no probe was made");
+    }
+  });
+
+  test("the budget counts the profile in every frame before any file is made", async () => {
+    probeShows([0, 255, 0]);
+    // 300 frames with 5 MB each: 1.5 GB, over the limit on any machine.
+    const frame = chunk("ANMF", frameOf(vp8FrameData()));
+    const body = [
+      chunk("VP8X", withFlags(0x22)),
+      chunk("ICCP", []),
+      chunk("ANIM", anim()),
+      ...Array.from({ length: 300 }, () => frame),
+    ];
+    const small = buildWebP(body);
+    const iccpEnd = 12 + 18 + 8;
+    const size = 5_000_000;
+    const big = new Uint8Array(small.length + size);
+    big.set(small.subarray(0, iccpEnd));
+    big.set(small.subarray(iccpEnd), iccpEnd + size);
+    new DataView(big.buffer).setUint32(4, big.length - 8, true);
+    new DataView(big.buffer).setUint32(iccpEnd - 4, size, true);
+    const made = vi.spyOn(globalThis, "Blob");
+    try {
+      await assert.rejects(
+        () => decodeWebP(big.buffer),
+        (err: unknown) => err instanceof DecodeBudgetError,
+      );
+      assert.equal(made.mock.calls.length, 1, "only the probe's blob was made");
+    } finally {
+      made.mockRestore();
+    }
+  });
 });
