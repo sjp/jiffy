@@ -15,7 +15,7 @@
 
 import assert from "node:assert/strict";
 
-import { describe, test } from "vitest";
+import { beforeEach, describe, test, vi } from "vitest";
 
 import { copyFrame, installFakeCanvas, pixelAt } from "../test/fakeCanvas.ts";
 import { gifBytes } from "../test/gifFixture.ts";
@@ -376,5 +376,79 @@ describe("a worker that never announces itself is given up on", () => {
     assert.equal(FakeWorker.spawned.length, before, "no further workers are spawned");
     assert.equal(result.frames.length, 2, "and the decode still happens");
     result.source.close();
+  });
+});
+
+// Firefox's case: it constructs a worker from the extension URL, then refuses it
+// through an `error` event before it has run. Each case starts afresh, as on a
+// page nothing has been picked on yet.
+describe("an extension URL the browser refuses late falls through to a blob URL", () => {
+  const bundle = "test-extension://decode-worker.js";
+  let fresh: typeof decodeInWorker;
+  let before: number;
+  /** The workers spawned since the case began. */
+  const spawned = (): FakeWorker[] => FakeWorker.spawned.slice(before);
+  beforeEach(async () => {
+    FakeWorker.refuse = null;
+    vi.resetModules();
+    ({ decodeInWorker: fresh } = await import("./decodeInWorker.ts"));
+    before = FakeWorker.spawned.length;
+  });
+
+  test("the same image goes to a blob worker", async () => {
+    const promise = fresh(gifBytes());
+    await settled();
+    latest().fail("");
+    await settled();
+    const [direct, blob] = spawned();
+    assert.equal(direct!.url, bundle, "the extension URL is tried first");
+    assert.equal(direct!.terminated, true, "the refused worker is terminated");
+    assert.ok(blob!.url.startsWith("blob:"), "then a blob URL, for the same image");
+    assert.equal(blob!.posted[0]!.bytes.byteLength, gifBytes().byteLength, "bytes arrive intact");
+    blob!.ready();
+    blob!.reply(decodedReply);
+    const result = await promise;
+    assert.equal(result.frames.length, 2, "the decode came back over the blob worker");
+    result.source.close();
+  });
+
+  test("with the blob worker refused as well, it decodes here", async () => {
+    const promise = fresh(gifBytes());
+    await settled();
+    latest().fail("");
+    await settled();
+    latest().fail("");
+    const result = await promise;
+    assert.equal(spawned().length, 2, "each way was tried once");
+    assert.equal(result.frames.length, 2, "the client decoded the GIF itself");
+    result.source.close();
+  });
+
+  test("two images at once don't give up on the blob worker untried", async () => {
+    const promises = [fresh(gifBytes()), fresh(gifBytes())];
+    await settled();
+    for (const worker of spawned()) worker.fail("");
+    await settled();
+    const blobs = spawned().slice(2);
+    assert.equal(blobs.length, 2, "both images got a second worker");
+    for (const worker of blobs) {
+      assert.ok(worker.url.startsWith("blob:"), "from a blob URL");
+      worker.reply({ ok: false, failure: { kind: "not-animated", message: "not animated" } });
+    }
+    for (const promise of promises) await assert.rejects(() => promise);
+  });
+
+  test("cancelling between the two spawns no second worker", async () => {
+    const ac = new AbortController();
+    const promise = fresh(gifBytes(), ac.signal);
+    await settled();
+    ac.abort();
+    latest().fail("");
+    await assert.rejects(
+      () => promise,
+      (err: unknown) => err instanceof DOMException && err.name === "AbortError",
+      "aborting rejects with AbortError",
+    );
+    assert.equal(spawned().length, 1, "no second worker is spawned");
   });
 });

@@ -22,16 +22,17 @@
 //   1. `new Worker(runtime.getURL(…))`. A dedicated worker's script must be
 //      same-origin with the document that creates it, and a content script counts
 //      as the page for that — so `chrome-extension://…` is cross-origin and
-//      Chrome throws `SecurityError` here. Firefox's expanded content-script
-//      principal may allow it; asking is cheaper than knowing.
+//      Chrome throws `SecurityError` here. Firefox constructs the worker and
+//      refuses it a moment later, through an `error` event.
 //   2. Fetch that same (web-accessible) bundle and construct the worker from a
 //      `blob:` URL, which *is* same-origin with the page. This is the path that
-//      works in Chrome. A page CSP whose `worker-src` excludes `blob:` blocks it,
+//      works in both. A page CSP whose `worker-src` excludes `blob:` blocks it,
 //      and then there is no worker to be had: the decode runs on this thread.
 //      The worker has no `browser.*` this way — it never uses any.
 //
 // A worker that is constructed but silently never runs is treated as a no as
-// well (see `READY_TIMEOUT_MS`), which demotes to the next way of spawning one.
+// well (see `READY_TIMEOUT_MS`). Either way the same image is tried again with the
+// next way of spawning one, so the first pick on a page doesn't freeze it.
 
 import { isAnimatedAvif } from "../engine/avifBrand";
 import type {
@@ -67,11 +68,17 @@ const READY_TIMEOUT_MS = 5000;
  * *then* failed doesn't demote anything: that's one bad decode, not a verdict on
  * the context.
  */
-let mode: "direct" | "blob" | "none" = "direct";
+let mode: SpawnMode | "none" = "direct";
 
-/** Move to the next way of spawning a worker after this one didn't work out. */
-function demote(): void {
-  mode = mode === "direct" ? "blob" : "none";
+type SpawnMode = "direct" | "blob";
+
+/**
+ * Move on from `tried`, a way of spawning a worker that didn't work out. Another
+ * decode running at the same time may have done so already; the next way mustn't
+ * be given up for that, untried.
+ */
+function demote(tried: SpawnMode): void {
+  if (mode === tried) mode = tried === "direct" ? "blob" : "none";
 }
 
 /** The `blob:` URL of the worker bundle, fetched once and reused per decode. */
@@ -147,11 +154,11 @@ function workerBlobUrl(): Promise<string | null> {
   return blobUrl;
 }
 
-/** Construct a worker, or null once no way of spawning one is left. */
-async function spawn(): Promise<Worker | null> {
+/** Construct a worker, and say how, or null once no way of spawning one is left. */
+async function spawn(): Promise<{ worker: Worker; how: SpawnMode } | null> {
   if (mode === "direct") {
     try {
-      return new Worker(browser.runtime.getURL(WORKER_BUNDLE));
+      return { worker: new Worker(browser.runtime.getURL(WORKER_BUNDLE)), how: "direct" };
     } catch (err) {
       // Chrome, every time: the extension URL is cross-origin with the page.
       console.debug("[jiffy] no worker from the extension URL; trying a blob URL", err);
@@ -162,7 +169,7 @@ async function spawn(): Promise<Worker | null> {
     const url = await workerBlobUrl();
     if (url) {
       try {
-        return new Worker(url);
+        return { worker: new Worker(url), how: "blob" };
       } catch (err) {
         // A page CSP without `blob:` in `worker-src`, most likely.
         note("no decode worker here; decoding on the main thread", err);
@@ -253,6 +260,40 @@ async function decodeAvifHere(bytes: ArrayBuffer, signal?: AbortSignal): Promise
   return decodeAvif(bytes, signal);
 }
 
+/**
+ * Have a worker decode `bytes`, trying each way of spawning one that is left until
+ * one starts. Null if none does, or if the worker fails at the decode.
+ */
+async function askWorker(bytes: ArrayBuffer, signal?: AbortSignal): Promise<DecodeResponse | null> {
+  // Each time round gives up a way of spawning one, so this ends.
+  for (;;) {
+    const spawned = await spawn();
+    if (!spawned) return null;
+    const { worker, how } = spawned;
+    try {
+      // Spawning can await (the blob path fetches the bundle), so a cancel that
+      // landed while it was in flight has to be caught before the bytes go out.
+      if (signal?.aborted) throw abortError();
+      return await post(worker, bytes, signal);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      if (!(err instanceof WorkerUnavailable)) {
+        // The worker failed rather than the decode, and would again. Do it here.
+        console.debug("[jiffy] decode worker failed; decoding on the main thread", err);
+        return null;
+      }
+      demote(how);
+      if (how === "blob") {
+        note("the decode worker never started; decoding on the main thread", err);
+        return null;
+      }
+      console.debug("[jiffy] no worker from the extension URL; trying a blob URL", err);
+    } finally {
+      worker.terminate();
+    }
+  }
+}
+
 /** Decode `bytes` in a worker where that's possible, on this thread where it isn't. */
 export async function decodeInWorker(
   bytes: ArrayBuffer,
@@ -261,33 +302,8 @@ export async function decodeInWorker(
   // AVIF's frame source is a live ImageDecoder that can't cross the boundary,
   // and it has no big up-front compositing pass to move anyway.
   if (isAnimatedAvif(bytes)) return decodeAvifHere(bytes, signal);
-  if (mode === "none") return decodeHere(bytes, signal);
-  const worker = await spawn();
-  if (!worker) return decodeHere(bytes, signal);
-  // Spawning can await (the blob path fetches the bundle), so a cancel that
-  // landed while it was in flight has to be caught before the bytes go out.
-  if (signal?.aborted) {
-    worker.terminate();
-    throw abortError();
-  }
-
-  let response: DecodeResponse;
-  try {
-    response = await post(worker, bytes, signal);
-  } catch (err) {
-    worker.terminate();
-    if (signal?.aborted) throw err;
-    // The worker failed rather than the decode. Do it here — and if the worker
-    // never even started, stop spawning them that way.
-    if (err instanceof WorkerUnavailable) {
-      demote();
-      note("the decode worker never started; decoding on the main thread", err);
-    } else {
-      console.debug("[jiffy] decode worker failed; decoding on the main thread", err);
-    }
-    return decodeHere(bytes, signal);
-  }
-  worker.terminate();
+  const response = await askWorker(bytes, signal);
+  if (!response) return decodeHere(bytes, signal);
 
   if (!response.ok) {
     if (response.failure.kind === "not-transferable") return decodeHere(bytes, signal);

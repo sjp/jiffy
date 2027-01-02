@@ -94,6 +94,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 - In Firefox, large GIFs play at their proper speed and no longer bring the page
   to a halt. Drawing one frame of a megapixel GIF took about half a second there,
   all of it on the page's own thread.
+- In Firefox, the first image picked on a page is decoded in the background, like
+  the ones after it, so a large one no longer freezes the page while it loads.
 - **Speed** in the ⚙ menu shows the speeds to choose from. In Chrome, choosing
   it closed the whole menu instead, so the speed could not be changed there.
 - `Shift`+`Tab` out of the ⚙ menu closes it, as `Tab` does. It used to stay open
