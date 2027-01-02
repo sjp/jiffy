@@ -47,6 +47,7 @@ import {
   type FrameSourceData,
   type FrameStep,
 } from "../engine/frameSource";
+import { openPrivateWindow, type PrivateWindow } from "../engine/pageRealm";
 import {
   DecodeBudgetError,
   NotAnimatedError,
@@ -141,11 +142,17 @@ function fromFailure(failure: Exclude<DecodeFailure, { kind: "not-transferable" 
  * under `use_dynamic_url`, where `runtime.getURL()` hands back that session's
  * random origin rather than the extension's own (see the manifests). The blob is
  * a copy, so it stays good even if that origin rotates under us.
+ *
+ * Fetched privately, as the response names the URL it came from. In Firefox that
+ * has an ID in it which is this user's alone, so a page that saw it would know them
+ * again anywhere.
  */
 function workerBlobUrl(): Promise<string | null> {
   blobUrl ??= (async () => {
+    let fetching: PrivateWindow | undefined;
     try {
-      const response = await fetch(browser.runtime.getURL(WORKER_BUNDLE));
+      fetching = await openPrivateWindow();
+      const response = await fetching.view.fetch(browser.runtime.getURL(WORKER_BUNDLE));
       if (!response.ok) throw new Error(`fetching the worker bundle gave ${response.status}`);
       // Re-typed rather than passed through: a worker script has to arrive with
       // a JavaScript MIME type, and this is the one place that's ours to set.
@@ -154,6 +161,8 @@ function workerBlobUrl(): Promise<string | null> {
     } catch (err) {
       note("the decode worker bundle could not be loaded", err);
       return null;
+    } finally {
+      fetching?.close();
     }
   })();
   return blobUrl;

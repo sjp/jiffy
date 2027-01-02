@@ -264,6 +264,12 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
   bytes back to the page. The request itself still reaches the private address,
   since the browser follows the redirect before Jiffy can see where it leads,
   and only the address it ends up at is checked, not any in between.
+- In Firefox, a page can no longer get at the frames of an image while Jiffy
+  plays, saves or copies them. With access to all sites turned on, the image may
+  be from another site and not the page's to read, but a page that had replaced
+  some of JavaScript's built-in functions was handed its pixels. It could also
+  learn the address Firefox gives the extension, which is different for every
+  user.
 
 ## [0.4.0] — 2026-09-27
 
