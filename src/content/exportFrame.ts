@@ -16,6 +16,7 @@
 //     the page's origin, so the link is kept where the page can't see it (see
 //     `download`).
 import type { FrameSource } from "../engine/frameSource";
+import { hideFromPromises, sharesPageRealm } from "../engine/pageRealm";
 import { createHost } from "./host";
 
 const PNG_TYPE = "image/png";
@@ -130,6 +131,7 @@ function shorten(stem: string): string {
  * the pixels are copied onto a canvas of our own and encoded from there.
  */
 export async function frameToPng(source: ExportSource, index: number): Promise<Blob> {
+  if (sharesPageRealm()) return frameToPngByCallback(source, index);
   const canvas = new OffscreenCanvas(source.width, source.height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("exportFrame: failed to acquire 2D context");
@@ -137,6 +139,27 @@ export async function frameToPng(source: ExportSource, index: number): Promise<B
   // recomposite; awaiting covers both.
   await source.withBitmap(index, (bitmap) => ctx.drawImage(bitmap, 0, 0));
   return canvas.convertToBlob({ type: PNG_TYPE });
+}
+
+/**
+ * The same where `convertToBlob` would show the page the PNG, as the promise it
+ * answers with is one of the page's (see ../engine/pageRealm). `toBlob` takes a
+ * callback instead. The clipboard has a promise of its own for the PNG, which is
+ * the page's too.
+ */
+async function frameToPngByCallback(source: ExportSource, index: number): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = source.width;
+  canvas.height = source.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("exportFrame: failed to acquire 2D context");
+  await source.withBitmap(index, (bitmap) => ctx.drawImage(bitmap, 0, 0));
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(hideFromPromises(blob));
+      else reject(new Error("exportFrame: the frame could not be encoded"));
+    }, PNG_TYPE);
+  });
 }
 
 /**

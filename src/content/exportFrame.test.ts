@@ -4,9 +4,9 @@
 import "../test/setup-dom.ts";
 import assert from "node:assert/strict";
 
-import { describe, test } from "vitest";
+import { describe, test, vi } from "vitest";
 
-import { FakeImageBitmap, installFakeCanvas } from "../test/fakeCanvas.ts";
+import { FakeImageBitmap, FakeOffscreenCanvas, installFakeCanvas } from "../test/fakeCanvas.ts";
 import { createFrameExport, frameFileName, frameToPng } from "./exportFrame.ts";
 
 installFakeCanvas();
@@ -144,6 +144,33 @@ test("an async frame is awaited", async () => {
     "awaits an async frame",
   );
   assert.deepEqual(requested, [1]);
+});
+
+// In a Firefox content script a promise a web API answers with is the page's, and
+// resolving one asks the object it is given for a `then`, which the page may have
+// put there for every object.
+test("in a Firefox content script the PNG never goes through the page's promises", async () => {
+  const canvas = new FakeOffscreenCanvas(2, 2);
+  const proto = window.HTMLCanvasElement.prototype;
+  const spies = [
+    vi.spyOn(proto, "getContext").mockReturnValue(canvas.getContext() as never),
+    vi.spyOn(proto, "toBlob").mockImplementation((done, type) => {
+      void canvas.convertToBlob({ type: type! }).then((blob) => {
+        Object.defineProperty(blob, "wrappedJSObject", { value: blob });
+        done(blob);
+      });
+    }),
+  ];
+  Object.defineProperty(window, "wrappedJSObject", { value: window, configurable: true });
+  try {
+    const png = await frameToPng(source, 1);
+    assert.equal(png.type, "image/png");
+    assert.deepEqual(await pngBytes(png), Array(16).fill(2), "the whole frame is encoded");
+    assert.ok(Object.hasOwn(png, "then"), "nothing looks for the page's");
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    delete (window as { wrappedJSObject?: unknown }).wrappedJSObject;
+  }
 });
 
 // Stand-in for the platform clipboard, recording what it was handed.
