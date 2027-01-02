@@ -46,6 +46,7 @@ const {
   DISPOSE_NONE,
   DISPOSE_PREVIOUS,
 } = await import("./frameSource.ts");
+type Dispose = import("./frameSource.ts").Dispose;
 type FramePatch = import("./frameSource.ts").FramePatch;
 type FrameStep = import("./frameSource.ts").FrameStep;
 
@@ -874,6 +875,8 @@ test("pixels of another realm are expanded in chunks, and come out the same", as
     new Proxy(array, {
       get(target, key) {
         if (key === "wrappedJSObject") return target;
+        // These make the result with the array's constructor, which is the page's.
+        if (key === "subarray" || key === "slice") throw new Error("called the page");
         if (typeof key === "string" && /^\d+$/.test(key)) throw new Error("read one element");
         const value: unknown = Reflect.get(target, key, target);
         return typeof value === "function" ? value.bind(target) : value;
@@ -925,6 +928,63 @@ test("pixels of another realm are expanded in chunks, and come out the same", as
       "every pixel crosses over, once per draw",
     );
     assert.ok(Math.max(...crossed) < width * height, "in chunks");
+    source.close();
+  } finally {
+    spy.mockRestore();
+    delete g.cloneInto;
+    delete g.window;
+  }
+});
+
+// The page may have replaced the methods of its own arrays, and would be called with
+// the pixels if the code went round the wrapper to use them.
+test("a snapshot is put back without calling the page's own methods", async () => {
+  const own = vi.fn<() => void>();
+  const g = globalThis as Record<string, unknown>;
+  const cloned = new WeakSet<object>();
+  g.window = globalThis;
+  g.cloneInto = (value: Uint8ClampedArray) => {
+    const clone = value.slice();
+    cloned.add(clone);
+    return clone;
+  };
+  const ctx = new FakeOffscreenCanvas(1, 1).getContext();
+  const spy = vi
+    .spyOn(Object.getPrototypeOf(ctx) as typeof ctx, "createImageData")
+    .mockImplementation((w, h) => {
+      const image = new FakeImageData(w, h);
+      const set = image.data.set.bind(image.data);
+      Object.defineProperties(image.data, {
+        wrappedJSObject: { value: { set: own } },
+        set: {
+          value: (from: Uint8ClampedArray, at?: number) => {
+            // What Firefox says to an array of ours.
+            if (!cloned.has(from)) throw new Error("Permission denied to access object");
+            set(from, at);
+          },
+        },
+      });
+      return image;
+    });
+  const red = new Uint8ClampedArray([255, 0, 0, 255]);
+  const blue = new Uint8ClampedArray([0, 0, 255, 255]);
+  const step = (data: Uint8ClampedArray, x: number, dispose: Dispose): FrameStep => ({
+    patch: { kind: "blob", blob: new FakePixelBlob(1, 1, data) as unknown as Blob },
+    x,
+    y: 0,
+    width: 1,
+    height: 1,
+    clear: false,
+    dispose,
+  });
+  try {
+    const source = await createFrameSource({
+      width: 2,
+      height: 1,
+      steps: [step(red, 0, DISPOSE_PREVIOUS), step(blue, 1, DISPOSE_NONE)],
+    });
+    assert.deepEqual([...(await copyFrame(source, 1)).data], [0, 0, 0, 0, 0, 0, 255, 255]);
+    assert.equal(own.mock.calls.length, 0);
     source.close();
   } finally {
     spy.mockRestore();

@@ -236,6 +236,13 @@ export class FakeOffscreenCanvas implements Pixels {
     return this.ctx;
   }
 
+  /** Hand the picture over as a bitmap, leaving the canvas blank. */
+  transferToImageBitmap(): FakeImageBitmap {
+    const bitmap = new FakeImageBitmap(this);
+    this.data.fill(0);
+    return bitmap;
+  }
+
   /**
    * "Encode" the canvas. Node has no PNG encoder, so the blob carries the raw
    * RGBA bytes under the requested type — enough for a test to check what came

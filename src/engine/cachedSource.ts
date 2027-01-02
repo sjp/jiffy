@@ -7,6 +7,7 @@
 // has to release — so a fix to caching or ordering lands in one place.
 
 import type { FrameSource } from "./frameSource";
+import { copyCanvas } from "./pageRealm";
 import { CACHE_SIZE } from "./types";
 
 export interface CachedSourceOptions {
@@ -94,7 +95,7 @@ export function createCachedSource(opts: CachedSourceOptions): FrameSource {
 
   /** Copy the frame on the canvas into the cache. Rejects once the source is closed. */
   const snapshot = async (i: number): Promise<ImageBitmap> => {
-    const fresh = await createImageBitmap(canvas);
+    const fresh = await copyCanvas(canvas);
     if (closed) {
       fresh.close();
       throw new Error(closedMessage);

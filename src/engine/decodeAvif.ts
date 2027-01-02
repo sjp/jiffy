@@ -29,6 +29,7 @@
 import { readCC } from "./avifBrand";
 import { createCachedSource } from "./cachedSource";
 import type { FrameSource } from "./frameSource";
+import { openPrivateWindow } from "./pageRealm";
 import {
   assertDecodeBudget,
   normalizeDelay,
@@ -182,14 +183,15 @@ export function canDecodeAvif(): boolean {
 
 /**
  * A frame source backed by a live `ImageDecoder`: every frame is produced by
- * asking the decoder for it again, with an LRU of recent results in front. The
- * source owns the decoder and closes it on teardown.
+ * asking the decoder for it again, with an LRU of recent results in front.
+ * `onClose` is where the decoder is closed on teardown.
  */
 function createDecoderSource(
   decoder: ImageDecoder,
   width: number,
   height: number,
   frameCount: number,
+  onClose: () => void,
 ): FrameSource {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
@@ -208,7 +210,7 @@ function createDecoderSource(
       ctx.drawImage(image, 0, 0);
       image.close(); // release the VideoFrame's backing memory promptly
     },
-    onClose: () => decoder.close(),
+    onClose,
     closedMessage: "decodeAvif: source closed",
   });
 }
@@ -260,7 +262,20 @@ export async function decodeAvif(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     );
   }
 
-  const decoder = new ImageDecoder({ data: bytes, type: "image/avif" });
+  // The decoder answers with frames by promise, so it must not be the page's.
+  const decoding = await openPrivateWindow();
+  let decoder: ImageDecoder;
+  try {
+    throwIfAborted(signal);
+    decoder = new decoding.view.ImageDecoder({ data: bytes, type: "image/avif" });
+  } catch (err) {
+    decoding.close();
+    throw err;
+  }
+  const close = (): void => {
+    decoder.close();
+    decoding.close();
+  };
   let source: FrameSource | null = null;
   try {
     await decoder.tracks.ready;
@@ -291,7 +306,7 @@ export async function decodeAvif(bytes: ArrayBuffer, signal?: AbortSignal): Prom
       frames.push({ time: elapsed, delay });
     }
 
-    source = createDecoderSource(decoder, width, height, frameCount);
+    source = createDecoderSource(decoder, width, height, frameCount, close);
     // WebCodecs counts repetitions the same way DecodeResult does — 0 plays
     // once, N repeats N times, Infinity forever — so the track's figure passes
     // straight through. A runtime that doesn't report one leaves it undefined,
@@ -301,6 +316,6 @@ export async function decodeAvif(bytes: ArrayBuffer, signal?: AbortSignal): Prom
   } finally {
     // The source takes ownership of the decoder; close it here only when we
     // never got that far (an error, or a cancelled decode).
-    if (!source) decoder.close();
+    if (!source) close();
   }
 }

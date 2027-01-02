@@ -34,6 +34,7 @@
 
 import { createCachedSource } from "./cachedSource";
 import { decodeGifImage, type GifImage } from "./gif";
+import { copyCanvas, isXray, openPrivateWindow, type PrivateWindow } from "./pageRealm";
 import { bitmapBytes, playbackOverheadBytes, throwIfAborted } from "./types";
 
 /**
@@ -210,23 +211,6 @@ export interface FrameSource {
   close(): void;
 }
 
-/**
- * Firefox content scripts run in a sandbox realm while the `OffscreenCanvas`
- * pixel buffer lives in the page realm, exposed through an Xray wrapper.
- * `.wrappedJSObject` returns the underlying page-realm object; on Chrome / Node
- * (no Xray) the value is returned unchanged. Canvas pixel APIs refuse to read a
- * typed array from another realm, so a snapshot is copied into an `ImageData`
- * through this. Patches have a way of their own (see `expandThroughXray`).
- *
- * Moving the build pass into a worker — a single realm, no Xray — doesn't retire
- * either: playback replays patches and snapshots too, and that stays on the page's
- * thread, inside the content script's sandbox.
- */
-const unwrapXray = <T>(value: T): T => (value as { wrappedJSObject?: T }).wrappedJSObject ?? value;
-
-/** Whether `value` is another realm's, reached through a Firefox Xray wrapper. */
-const isXray = (value: object): boolean => "wrappedJSObject" in value;
-
 /** Pixels `expandThroughXray` hands over at a time: 256 KB of them. */
 const XRAY_CHUNK_PIXELS = 1 << 16;
 
@@ -239,7 +223,8 @@ const XRAY_CHUNK_PIXELS = 1 << 16;
  *
  * `indices` and `palette` may be the page's too, as what a worker posts is. A call
  * such as `set` may read from the page's realm but not write our memory into it,
- * which is what `cloneInto` is for.
+ * which is what `cloneInto` is for. Neither may be asked for a `subarray`, which
+ * would call the page's constructor with the pixels (see ./pageRealm).
  */
 function expandThroughXray(indices: Uint8Array, palette: Uint32Array, out: Uint32Array): void {
   const colours = new Uint32Array(palette);
@@ -248,7 +233,7 @@ function expandThroughXray(indices: Uint8Array, palette: Uint32Array, out: Uint3
   const { length } = out;
   for (let at = 0; at < length; at += XRAY_CHUNK_PIXELS) {
     const count = Math.min(XRAY_CHUNK_PIXELS, length - at);
-    from.set(indices.subarray(at, at + count));
+    from.set(new Uint8Array(indices.buffer, indices.byteOffset + at, count));
     for (let i = 0; i < count; i++) to[i] = colours[from[i]!]!;
     out.set(cloneInto(count < to.length ? to.slice(0, count) : to, window), at);
   }
@@ -370,6 +355,8 @@ interface Compositor {
   drawStep(i: number): Promise<void>;
   /** Apply frame `i`'s disposal, readying the canvas for frame `i+1`. */
   applyDispose(i: number): void;
+  /** Let go of what decoding needed. */
+  close(): void;
 }
 
 function createCompositor(width: number, height: number, steps: readonly FrameStep[]): Compositor {
@@ -438,6 +425,23 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
     ctx.drawImage(stage, step.x, step.y);
   };
 
+  // Where `blob` patches are decoded, from the first one on.
+  let decoding: PrivateWindow | null = null;
+  let closed = false;
+
+  /** `createImageBitmap`, out of the page's sight. */
+  const decodePrivately = async (blob: Blob): Promise<ImageBitmap> => {
+    if (!decoding || decoding.gone) {
+      const opened = await openPrivateWindow();
+      if (closed) {
+        opened.close();
+        throw new Error("frameSource: closed");
+      }
+      decoding = opened;
+    }
+    return decoding.view.createImageBitmap(blob);
+  };
+
   /** Steps whose patch failed to decode, so each is only reported once. */
   const undecodable = new Set<number>();
 
@@ -449,7 +453,7 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
    */
   const decodeBlob = async (i: number, blob: Blob): Promise<ImageBitmap | null> => {
     try {
-      return await createImageBitmap(blob);
+      return await decodePrivately(blob);
     } catch (err) {
       if (!undecodable.has(i)) {
         undecodable.add(i);
@@ -507,6 +511,12 @@ function createCompositor(width: number, height: number, steps: readonly FrameSt
         ctx.putImageData(compositor.restoreSnapshot, step.x, step.y);
       }
     },
+
+    close(): void {
+      closed = true;
+      decoding?.close();
+      decoding = null;
+    },
   };
 
   return compositor;
@@ -518,12 +528,14 @@ const toRestore = (image: ImageData | null): RestoreSnapshot | null =>
 
 /**
  * A snapshot back as an `ImageData` drawn with `ctx`, which `putImageData`
- * needs. Created by the canvas, and written through `unwrapXray`, for the same
- * Firefox content-script reason as the staged patches.
+ * needs. Created by the canvas, as in a Firefox content script `putImageData`
+ * only takes pixels of the canvas's realm.
  */
 function toImageData(ctx: OffscreenCanvasRenderingContext2D, restore: RestoreSnapshot): ImageData {
   const image = ctx.createImageData(restore.width, restore.height);
-  unwrapXray(image.data).set(restore.pixels);
+  const { pixels } = restore;
+  // `set` may not be given an array of another realm than its own.
+  image.data.set(isXray(image.data) ? cloneInto(new Uint8ClampedArray(pixels), window) : pixels);
   return image;
 }
 
@@ -552,7 +564,7 @@ export async function buildFrameSource(opts: FrameSourceOptions): Promise<FrameS
       if (i % keyframeInterval === 0) {
         keyframes.push({
           index: i,
-          bitmap: await createImageBitmap(compositor.canvas),
+          bitmap: await copyCanvas(compositor.canvas),
           restore:
             steps[i]!.dispose === DISPOSE_PREVIOUS ? toRestore(compositor.restoreSnapshot) : null,
         });
@@ -563,6 +575,8 @@ export async function buildFrameSource(opts: FrameSourceOptions): Promise<FrameS
     // keyframes here rather than leaking them.
     for (const kf of keyframes) kf.bitmap.close();
     throw err;
+  } finally {
+    compositor.close();
   }
   return { width, height, steps, keyframeInterval, keyframes };
 }
@@ -640,6 +654,7 @@ export function hydrateFrameSource(data: FrameSourceData): FrameSource {
       for (const kf of keyframes.values()) kf.bitmap.close();
       keyframes.clear();
       restores.clear();
+      compositor.close();
     },
     closedMessage: "frameSource: closed",
     // Coming back to a frame skipped within an interval costs one replay at most,
