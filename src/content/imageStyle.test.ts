@@ -40,6 +40,26 @@ describe("mirrorStyle", () => {
     assert.equal(style.padding, "1px 2px 3px 4px");
   });
 
+  // Firefox resolves the sides to pixels, but not the shorthand for all of them.
+  test("copies a padding in percent in pixels", () => {
+    const img = styled("padding: 5%");
+    const real = window.getComputedStyle;
+    const resolved = new Map(
+      ["top", "right", "bottom", "left"].map((s) => [`padding-${s}`, "24px"]),
+    );
+    const g = globalThis as { getComputedStyle: unknown };
+    g.getComputedStyle = (el: Element) => {
+      const style = real.call(window, el);
+      return {
+        getPropertyValue: (name: string) => resolved.get(name) ?? style.getPropertyValue(name),
+      };
+    };
+    const canvas = document.createElement("canvas");
+    mirrorStyle(img, canvas)();
+    g.getComputedStyle = real;
+    assert.equal(canvas.style.padding, "24px");
+  });
+
   test.each([
     ["image-rendering", "pixelated"],
     ["filter", "blur(2px)"],

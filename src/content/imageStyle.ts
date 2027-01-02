@@ -27,7 +27,11 @@ const COPIED = [
   "border-image-repeat",
   "border-radius",
   "corner-shape",
-  "padding",
+  // By the side: Firefox gives the shorthand as the page wrote it, percentages and all.
+  "padding-top",
+  "padding-right",
+  "padding-bottom",
+  "padding-left",
   // Shows in the padding, and through a transparent picture.
   "background-color",
   "background-image",
