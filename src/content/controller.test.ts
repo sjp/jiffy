@@ -826,6 +826,57 @@ describe("an image that changes while it loads", () => {
     assertPlaying(B);
   });
 
+  // Until the new picture is there, Firefox names and shows the old one.
+  describe("where the old picture stays until the new one is there", () => {
+    let current: string;
+    let complete: boolean;
+    beforeEach(() => {
+      current = A;
+      complete = true;
+      Object.defineProperty(img, "currentSrc", { get: () => current });
+      Object.defineProperty(img, "complete", { get: () => complete });
+    });
+    const arrive = (url: string) => {
+      current = url;
+      complete = true;
+      img.dispatchEvent(new window.Event("load"));
+    };
+
+    test("a swap is waited for before the old frames go up", async () => {
+      const done = start();
+      await settle(fetches);
+      complete = false;
+      await settle(decodes);
+      assert.deepEqual(mounted, [], "the old picture's frames are not put up");
+      arrive(B);
+      await flush();
+      assert.equal(closed, 1, "the old picture's frame source is closed");
+      assert.deepEqual(fetched(), [A, B]);
+      await finish();
+      await done;
+      assertPlaying(B);
+    });
+
+    test("the same picture loaded again is played when it is there", async () => {
+      const done = start();
+      await settle(fetches);
+      complete = false;
+      await settle(decodes);
+      arrive(A);
+      await done;
+      assert.deepEqual(fetched(), [A]);
+      assertPlaying(A);
+    });
+
+    test("a first picture that is still arriving isn't waited for", async () => {
+      complete = false;
+      const done = start();
+      await finish();
+      await done;
+      assertPlaying(A);
+    });
+  });
+
   test("a failure to load the old picture isn't reported for the new one", async () => {
     const done = start();
     img.src = B;

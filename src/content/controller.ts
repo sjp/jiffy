@@ -258,8 +258,24 @@ export function createController(deps: PipelineDeps): Controller {
       // If the picture turns out not to be `url`, the source watch, which was
       // attached first, has already restarted the load by the time this settles.
       if (undecided(img)) await pictureArrived(img, ac.signal);
+      // Whether the picture the load is for has been seen whole on the page.
+      let shown = img.complete;
       const bytes = await deps.fetchBytes(url, ac.signal);
+      shown ||= img.complete;
       const { format, frames, source, duration, repeat } = await deps.decode(bytes, ac.signal);
+
+      // Firefox keeps showing the old picture, and giving its URL, until a new one
+      // has arrived. All it says meanwhile is that the image isn't complete any more.
+      // Whether that really is another picture is known once it is here; if so, the
+      // source watch has started over by then, and aborted this.
+      if (shown && !img.complete && !outdated()) {
+        try {
+          await pictureArrived(img, ac.signal);
+        } catch (err) {
+          source.close();
+          throw err;
+        }
+      }
 
       // Cancelled, superseded, or no longer the picture on the page: drop the
       // frames without reporting anything about them.
