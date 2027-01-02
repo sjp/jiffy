@@ -14,6 +14,8 @@ Release carrying that section as its notes, with the packaged Firefox and Chrome
 
 ## [Unreleased]
 
+## [0.5.0] — 2027-01-02
+
 ### Added
 
 - `,` and `.` step a frame back and forward, as `←` and `→` do, following the
