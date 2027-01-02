@@ -422,6 +422,30 @@ test("the host is cut where a box around the image cuts it, and follows that", a
   pane.remove();
 });
 
+// Firefox measures a clip path from a whole pixel, wherever the element really is.
+test.each([
+  { browser: "Chromium", own: false, left: 0.4 },
+  { browser: "Firefox", own: true, left: 0 },
+])("a box between pixels cuts the host on a whole one in $browser", ({ own, left }) => {
+  const g = globalThis as { CSS?: unknown };
+  const { CSS: before } = g;
+  g.CSS = { supports: () => own };
+  const pane = document.createElement("div");
+  pane.style.overflow = "hidden";
+  const inPane = pane.appendChild(document.createElement("img"));
+  document.body.appendChild(pane);
+  const at = { left: 10.6, top: 20, width: 100, height: 100 } as DOMRect;
+  pane.getBoundingClientRect = () => at;
+  inPane.getBoundingClientRect = () => at;
+  const cut = createOverlay(inPane, fakeEngine(), deferredSource([0]));
+  const sides = /^inset\((.*)\)$/.exec(cut.host.style.clipPath)![1]!.split(" ").map(parseFloat);
+  // In the viewport, the cut is from 11 to 111 either way.
+  assert.ok(Math.abs((sides[3] ?? sides[1] ?? sides[0]!) - left) < 1e-6, cut.host.style.clipPath);
+  cut.destroy();
+  pane.remove();
+  g.CSS = before;
+});
+
 test("an inline visibility the page set itself is restored, priority included", () => {
   const hidden = document.createElement("img");
   hidden.style.setProperty("visibility", "collapse", "important");

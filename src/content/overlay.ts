@@ -20,7 +20,15 @@ import { hostBlendMode, mirrorStyle, shownOpacity } from "./imageStyle";
 import { FAR, intersect, rectangle, toClipPath } from "./polygon";
 import { isFullscreen } from "./topLayer";
 import { trackImageBox } from "./trackBox";
-import { apply, boxWithin, IDENTITY, invert, overlayBox, parseLinear } from "./transformBox";
+import {
+  apply,
+  boxWithin,
+  IDENTITY,
+  invert,
+  isIdentity,
+  overlayBox,
+  parseLinear,
+} from "./transformBox";
 import type { OverlayBox } from "./transformBox";
 
 export interface Overlay {
@@ -33,6 +41,21 @@ export interface Overlay {
 
 // Sit above page content but leave headroom for the controls host.
 const OVERLAY_Z_INDEX = "2147483646";
+
+/**
+ * Whether the browser measures a clip path from the whole device pixel nearest to its
+ * element's corner. Firefox does, and Chromium from the corner itself. A difference of
+ * part of a pixel shows, as a faint line along an image that just fills its box. No
+ * script can see where a clip path ends up, so Firefox is told by a property of its own.
+ */
+const snapsClipOrigin = (): boolean =>
+  typeof CSS !== "undefined" && CSS.supports("-moz-orient", "inline");
+
+/** `x` at the nearest whole device pixel. */
+function toDevicePixel(x: number): number {
+  const ratio = window.devicePixelRatio || 1;
+  return Math.round(x * ratio) / ratio;
+}
 
 /** A frame the source is still producing. */
 interface FrameRequest {
@@ -175,13 +198,18 @@ export function createOverlay(img: HTMLImageElement, engine: Engine, source: Fra
       bottom: shown.height < box.height ? shown.height : FAR,
       left: -FAR,
     });
-    const undo = invert(parseLinear(onPage.transform) ?? IDENTITY);
+    const matrix = parseLinear(onPage.transform) ?? IDENTITY;
+    const undo = invert(matrix);
     // With no way back, the picture is flat, and there is nothing of it to see.
     if (!undo) return "none";
+    let left = onPage.left - window.scrollX;
+    let top = onPage.top - window.scrollY;
+    if (isIdentity(matrix) && snapsClipOrigin()) {
+      left = toDevicePixel(left);
+      top = toDevicePixel(top);
+    }
     for (const shape of ancestorClips(img, place)) {
-      const own = shape.map(({ x, y }) =>
-        apply(undo, x + window.scrollX - onPage.left, y + window.scrollY - onPage.top),
-      );
+      const own = shape.map(({ x, y }) => apply(undo, x - left, y - top));
       visible = intersect(visible, own);
     }
     return toClipPath(visible, shown.width, shown.height);
