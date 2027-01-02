@@ -269,6 +269,22 @@ function eachSide<T>([top, right = top, bottom = top, left = right]: T[]): (T | 
 }
 
 /**
+ * A computed position in an area of `width` by `height`, from its top left corner.
+ * Some browsers, such as Chrome 148, give a position that was measured from other
+ * sides as it was written, like `right 80px top 90px`, rather than as just x and y.
+ */
+function positionIn(position: string, width: number, height: number): Point {
+  const parts = words(position);
+  const [xSide, x, ySide, y] = parts.length === 4 ? parts : ["left", parts[0], "top", parts[1]];
+  const fromLeft = length(x, width);
+  const fromTop = length(y, height);
+  return {
+    x: xSide === "right" ? width - fromLeft : fromLeft,
+    y: ySide === "bottom" ? height - fromTop : fromTop,
+  };
+}
+
+/**
  * The shape a computed `clip-path` cuts out of `box`, measured from its corner. Null
  * for none, and for those not followed here: paths, SVG elements and the boxes that
  * only SVG elements have.
@@ -315,8 +331,8 @@ function clipPathShape(style: CSSStyleDeclaration, box: Box): Polygon | null {
   }
 
   const [size = "", position = "50% 50%"] = body.split(/\bat\b/);
-  const [x, y] = words(position);
-  const centre = at(x, y);
+  const { x, y } = positionIn(position, width, height);
+  const centre = { x: inset.left + x, y: inset.top + y };
   const across = [centre.x - inset.left, inset.left + width - centre.x].map(Math.abs);
   const down = [centre.y - inset.top, inset.top + height - centre.y].map(Math.abs);
   const radius = (value: string | undefined, whole: number, distances: number[]): number => {

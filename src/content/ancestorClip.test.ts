@@ -143,6 +143,18 @@ describe("where it stops", () => {
   });
 });
 
+test.each([
+  ["20px 30px", [110, 70, 130, 90]],
+  ["right 80px top 30px", [210, 70, 230, 90]],
+  ["left 20px bottom 30px", [110, 110, 130, 130]],
+  ["right calc(10% + 5px) bottom 25%", [265, 115, 285, 135]],
+  ["calc(100% - 80px) 30px", [210, 70, 230, 90]],
+])("a circle at %s is cut out there", (position, expected) => {
+  const pane = add({ clipPath: `circle(10px at ${position})` });
+  const [found] = edges(ancestorClips(add({}, pane), PAGE));
+  assert.deepEqual(found!.map(Math.round), expected);
+});
+
 test("a clip path that isn't followed cuts nothing", () => {
   for (const clipPath of ['path("M0 0L9 9L0 9Z")', 'url("#shape")', "circle(5px) fill-box"]) {
     assert.deepEqual(ancestorClips(add({}, add({ clipPath })), PAGE), []);
